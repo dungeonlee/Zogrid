@@ -1,0 +1,2026 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace WorkstationStudio
+{
+    public class TemplateVm
+    {
+        public BlockTemplate T { get; set; }
+        public int Index { get; set; }
+        public string No { get { return Index.ToString(CultureInfo.InvariantCulture); } }
+        public string Name { get { return T.Name; } }
+        public string ShapeText
+        {
+            get { return T.Rows + "×" + T.Cols + " · " + T.CellCount + " 格"; }
+        }
+        public string LeaderText
+        {
+            get
+            {
+                if (!T.HasLeader) return "";
+                if (T.LeaderPos == 0) return "领导位 " + (T.LeaderVertical ? "竖·单独" : "横·单独");
+                return "领导位 " + (T.LeaderVertical ? "竖·" + (T.LeaderPos == 1 ? "左" : "右") : "横·带员工");
+            }
+        }
+    }
+
+    public partial class MainWindow : Window
+    {
+        private const double CELL = 78;          // 一个大格像素
+        private const int SUB = 2;               // 一个大格 = 2×2 个小格
+        private const double SNAP = CELL / SUB;  // 小格吸附单位
+
+        private AppData _app;
+        private RoomData _room;
+        private BlockInstance _selBlock;
+        private WorkCellData _selCell;
+        private Dictionary<string, List<MachineInfo>> _machines;
+        private Dictionary<string, BlockVisual> _visuals = new Dictionary<string, BlockVisual>();
+        private string _curSavePath = "";
+        private bool _suppress;
+        private bool _libRefreshing;
+
+        // 两个浮层面板
+        private RoomPanelWindow _roomPanel;
+        private CellPanelWindow _cellPanel;
+        private string _pendingCols, _pendingRows;
+        private string _pendingRoomId;   // 待应用的尺寸改动属于哪个房间，防止切房间后串房
+
+        // 工位块拖动
+        private bool _dragBlock;
+        private BlockVisual _dragVisual;
+        private Point _dragOffset;
+
+        // 工位库拖动
+        private Point _libDragStart;
+        private TemplateVm _libDragCandidate;
+        private bool _libReorderOn;
+
+        // 设计器状态
+        private bool _libLeaderVertical = true;
+        private int _libLeaderPos = 0;   // 0 单独, 1 左/上, 2 右
+
+        // 机型颜色：唯一来源是底部机器统计面板
+        private Dictionary<string, string> _modelColors =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // 点了「空闲」数字后要高亮的机型
+        private string _idleModel;
+
+        // 搜索
+        private List<KeyValuePair<BlockInstance, WorkCellData>> _hits =
+            new List<KeyValuePair<BlockInstance, WorkCellData>>();
+        private HashSet<WorkCellData> _flashSet = new HashSet<WorkCellData>();
+        private int _hitIdx = -1;
+        private string _hitQuery = "";
+
+        // 缩放 / 平移
+        private double _zoom = 1.0;
+        private DateTime _fitUntil = DateTime.MinValue;
+        private bool _panning;
+        private Point _panStart;
+        private double _panH, _panV;
+
+        // 防抖
+        private DispatcherTimer _roomTimer;
+        private DispatcherTimer _cellTimer;
+        private CellEditorWindow _cellEditor;
+
+        // 存档两段式确认：第一下只提醒，第二下才真覆盖；超时自动解除
+        private bool _saveArmed;
+        private DispatcherTimer _saveArmTimer;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            try { InitCore(); }
+            catch (Exception ex)
+            {
+                App.Log("CTOR EX: " + ex);
+                MessageBox.Show("初始化失败: " + ex.Message + "\n\n" + ex.StackTrace, "启动错误");
+                throw;
+            }
+        }
+
+        internal WorkCellData SelCell { get { return _selCell; } }
+
+        private void InitCore()
+        {
+            // 搜索框双击全选（和就地编辑窗一致）
+            UiHelp.SelectAllOnDoubleClick(txtSearch);
+
+            _app = new AppData();
+            _machines = new Dictionary<string, List<MachineInfo>>(StringComparer.OrdinalIgnoreCase);
+            _curSavePath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "工位存档.json");
+
+            _roomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            _roomTimer.Tick += (s, e) => { _roomTimer.Stop(); ApplyRoomSettings(); };
+
+            _saveArmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+            _saveArmTimer.Tick += (s, e) => { DisarmSave(); Status("存档确认已超时，未写入文件"); };
+
+            SeedLibrary();
+            NewRoom(true);
+            RefreshRoomCombo();
+            RefreshLibrary();
+            SelectTemplate(_app.Library.Count > 0 ? _app.Library[0] : null);
+            LoadOrNew();
+            RebuildModelColors();
+            RedrawCanvas();
+            UpdateSavePathText();
+            Status("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · Ctrl 拖动格子互换");
+
+            canvasScroll.PreviewMouseDown += CanvasScroll_PreviewMouseDown;
+            canvasScroll.PreviewMouseMove += CanvasScroll_PreviewMouseMove;
+            canvasScroll.PreviewMouseUp += CanvasScroll_PreviewMouseUp;
+            // 双击工位的编辑窗：点主窗口里别处就关掉它（焦点始终在主程序内，不会让程序退到后台）。
+            // 编辑窗是独立 Window，点它自己不会触发这里的 PreviewMouseDown。
+            this.PreviewMouseDown += (s, e) =>
+            {
+                if (_cellEditor != null && e.ChangedButton == MouseButton.Left)
+                { try { _cellEditor.Close(); } catch { } _cellEditor = null; }
+            };
+            // 列表拖动排序结束时兜底：无论鼠标捕获在谁手里都能收尾
+            this.PreviewMouseUp += (s, e) =>
+            {
+                if (_libReorderOn && e.ChangedButton == MouseButton.Left)
+                {
+                    FinishLibReorder(true, e.GetPosition(libList).Y);
+                    e.Handled = true;
+                }
+            };
+            // 布局稳定前（工具栏、底部统计面板尺寸陆续确定）持续自适应，稳定后就听用户的
+            canvasScroll.SizeChanged += (s, e) => { if (DateTime.Now < _fitUntil) FitView(); };
+            this.Loaded += (s, e) =>
+            {
+                try { this.Activate(); this.Focus(); } catch { }
+                RequestFit();
+                Dispatcher.BeginInvoke(new Action(RequestFit), DispatcherPriority.ApplicationIdle);
+                var fit = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                fit.Tick += (s2, e2) => { fit.Stop(); RequestFit(); };
+                fit.Start();
+            };
+            this.Closed += (s, e) => { if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } } };
+        }
+
+        private void SeedLibrary()
+        {
+            _app.Library.Add(new BlockTemplate { Name = "双人工位", Rows = 2, Cols = 2, Color = ThemePreset.BlockPalette[0] });
+            _app.Library.Add(new BlockTemplate { Name = "三人工位", Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[1] });
+            _app.Library.Add(new BlockTemplate
+            {
+                Name = "带领导位", Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[2],
+                HasLeader = true, LeaderVertical = true, LeaderPos = 1
+            });
+        }
+
+        // 房间名取现有最大编号 +1，删掉中间房间后再新建也不会重名
+        private string NextRoomName()
+        {
+            int max = 0;
+            foreach (var r in _app.Rooms)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(r.Name ?? "", @"^房间(\d+)$");
+                if (m.Success)
+                {
+                    int n;
+                    if (int.TryParse(m.Groups[1].Value, out n) && n > max) max = n;
+                }
+            }
+            return "房间" + (max + 1);
+        }
+
+        private void NewRoom(bool silent)
+        {
+            ClearPendingRoomSettings();
+            _room = new RoomData { Name = NextRoomName(), Cols = 16, Rows = 12 };
+            var th = ThemePreset.Current;
+            _room.ThemeKey = th.Key;
+            _room.FloorColor = th.Floor;
+            _room.GridColor = th.Grid;
+            _app.Rooms.Add(_room);
+            _app.ActiveRoomId = _room.Id;
+            ClearSelection();
+            ApplyRoomFieldsFromData();
+            RedrawCanvas();
+            if (!silent)
+            {
+                RefreshRoomCombo();
+                Status("已新建 " + _room.Name);
+                RequestFit();
+            }
+        }
+
+        private void LoadOrNew()
+        {
+            if (!System.IO.File.Exists(_curSavePath)) return;
+            try
+            {
+                _app = Storage.Load(_curSavePath);
+                if (_app.Rooms == null || _app.Rooms.Count == 0) throw new Exception("空存档");
+                if (_app.Library == null) _app.Library = new List<BlockTemplate>();
+                Storage.Migrate(_app);
+                ClearPendingRoomSettings();
+                _room = _app.Rooms.FirstOrDefault(r => r.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
+                ApplyRoomFieldsFromData();
+                RefreshRoomCombo();
+                RefreshLibrary();
+                RedrawCanvas();
+                Status("已读取上次存档");
+            }
+            catch (Exception ex)
+            {
+                App.Log("LOAD EX: " + ex);
+                Status("上次存档读取失败（已新建房间）: " + ex.Message);
+            }
+        }
+
+        private void UpdateSavePathText()
+        {
+            savePathText.Text = "存档: " + _curSavePath;
+            savePathText.ToolTip = _curSavePath;
+        }
+
+        internal RoomData CurrentRoomData { get { return _room; } }
+        internal IList<RoomData> AllRooms { get { return _app.Rooms; } }
+        internal bool RoomLocked { get { return _room != null && _room.Locked; } }
+
+        private void ApplyRoomFieldsFromData()
+        {
+            if (_room == null) return;
+            ThemePreset.Current = ThemePreset.Get(_room.ThemeKey);
+            UpdateSwatches();
+            RefreshPanels();
+        }
+
+        // 工具栏配色提示 + 画布上的锁定角标
+        private void UpdateSwatches()
+        {
+            if (_room == null) return;
+            if (btnTheme != null) btnTheme.ToolTip = "当前配色：" + ThemePreset.Current.Name + "（点开换 6 套之一）";
+            if (lockBadge != null) lockBadge.Visibility = _room.Locked ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // 任何房间级变化后，两个浮层都跟着刷新
+        internal void RefreshPanels()
+        {
+            if (_roomPanel != null) _roomPanel.Refresh();
+            if (_cellPanel != null) _cellPanel.Bind(_selBlock, _selCell, RoomLocked);
+        }
+
+        private static Color SafeColor(string hex, Color fallback)
+        {
+            try { return (Color)ColorConverter.ConvertFromString(hex); }
+            catch { return fallback; }
+        }
+
+        private void BtnTheme_Click(object sender, RoutedEventArgs e)
+        {
+            if (_room == null) return;
+            var t = ThemeWindow.Pick(this, ThemePreset.Get(_room.ThemeKey).Key);
+            if (t == null) return;
+            ApplyTheme(t);
+        }
+
+        private void ApplyTheme(ThemePreset t)
+        {
+            if (_room == null || t == null) return;
+            _room.ThemeKey = t.Key;
+            _room.FloorColor = t.Floor;
+            _room.GridColor = t.Grid;
+            ThemePreset.Current = t;
+            UpdateSwatches();
+            RedrawCanvas();
+            Status("配色已换成「" + t.Name + "」");
+        }
+
+        internal void PickFloorColor()
+        {
+            if (_room == null) return;
+            if (RoomLocked) { Status("房间已锁定，改不了地板色（F2 里解锁）"); return; }
+            string hex = ColorPickWindow.Pick(this, _room.FloorColor);
+            if (string.IsNullOrEmpty(hex)) return;
+            _room.FloorColor = hex;
+            UpdateSwatches();
+            RedrawCanvas();
+            Status("地板色 → " + hex);
+        }
+
+        internal void PickGridColor()
+        {
+            if (_room == null) return;
+            if (RoomLocked) { Status("房间已锁定，改不了格线色（F2 里解锁）"); return; }
+            string hex = ColorPickWindow.Pick(this, _room.GridColor);
+            if (string.IsNullOrEmpty(hex)) return;
+            _room.GridColor = hex;
+            UpdateSwatches();
+            RedrawCanvas();
+            Status("格线色 → " + hex);
+        }
+
+        private void Status(string s) { statusText.Text = s; }
+
+        private void RefreshRoomCombo()
+        {
+            if (_roomPanel != null) _roomPanel.Refresh();
+        }
+
+        internal void SwitchRoomById(string id)
+        {
+            var r = _app.Rooms.FirstOrDefault(x => x.Id == id);
+            if (r == null || ReferenceEquals(r, _room)) return;
+            ClearPendingRoomSettings();   // 丢掉上一个房间没提交的尺寸输入
+            _room = r;
+            _app.ActiveRoomId = r.Id;
+            ClearSelection();
+            ClearSearch();
+            ApplyRoomFieldsFromData();
+            RedrawCanvas();
+            RequestFit();
+            Status("已切换到「" + r.Name + "」" + (r.Locked ? "（已锁定）" : ""));
+        }
+
+        internal void NewRoomFromPanel() { NewRoom(false); }
+        internal void DeleteCurrentRoom() { DoDeleteRoom(); }
+
+        internal void SetRoomLock(bool locked)
+        {
+            if (_room == null) return;
+            _room.Locked = locked;
+            UpdateSwatches();
+            RefreshPanels();
+            RedrawCanvas();
+            Status(locked ? "房间已锁定：工位、文字、颜色都不能改" : "房间已解锁，可以编辑了");
+        }
+
+        private void BtnNewRoom_Click(object sender, RoutedEventArgs e) { NewRoom(false); }
+
+        // 删除房间：两次确认
+        private void DoDeleteRoom()
+        {
+            if (_room == null) return;
+            if (RoomLocked)
+            {
+                MessageBox.Show("房间「" + _room.Name + "」已锁定，不能删除。\n请先在房间属性里点「已锁」解锁。",
+                    "房间已锁定", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (_app.Rooms.Count <= 1)
+            {
+                MessageBox.Show("至少要保留一个房间，删不了最后一个。", "不能删除",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            int cells = 0;
+            foreach (var b in _room.Blocks) cells += b.Cells != null ? b.Cells.Count : 0;
+
+            if (MessageBox.Show("要删除整个房间「" + _room.Name + "」？\n房间里有 " + _room.Blocks.Count +
+                                " 个工位块、" + cells + " 个工位格，都会一起删掉。\n\n第 1 次确认，继续吗？",
+                    "删除房间（1/2）", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+                    MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
+            if (MessageBox.Show("再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「" +
+                                _room.Name + "」？", "删除房间（2/2）", MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                Status("已取消删除房间");
+                return;
+            }
+
+            ClearPendingRoomSettings();
+            int idx = _app.Rooms.IndexOf(_room);
+            _app.Rooms.Remove(_room);
+            if (idx < 0) idx = 0;
+            if (idx > _app.Rooms.Count - 1) idx = _app.Rooms.Count - 1;
+            _room = _app.Rooms[idx];
+            _app.ActiveRoomId = _room.Id;
+            ClearSelection();
+            ClearSearch();
+            ApplyRoomFieldsFromData();
+            RefreshRoomCombo();
+            RedrawCanvas();
+            RequestFit();
+            Status("已删除房间，当前切换为「" + _room.Name + "」");
+        }
+
+        // ---------- 房间尺寸（浮层里改，防抖） ----------
+        internal void SetRoomSizeFromPanel(string colsText, string rowsText)
+        {
+            if (_room == null || RoomLocked) return;
+            _pendingCols = colsText;
+            _pendingRows = rowsText;
+            _pendingRoomId = _room.Id;   // 记住这些数字是哪个房间输入的
+            _roomTimer.Stop();
+            _roomTimer.Start();
+        }
+
+        internal void ClearPendingRoomSettings()
+        {
+            _roomTimer.Stop();
+            _pendingCols = _pendingRows = _pendingRoomId = null;
+        }
+
+        private void ApplyRoomSettings()
+        {
+            // 先取出待应用值并立即清空，避免存档 / 切房间时重复套用到别的房间
+            string pc = _pendingCols, pr = _pendingRows, pid = _pendingRoomId;
+            _pendingCols = _pendingRows = _pendingRoomId = null;
+            if (_room == null || RoomLocked) return;
+            // 关键：只有输入这些数字时所在的房间，才允许套用；换了房间就丢弃
+            if (pid == null || pid != _room.Id) return;
+            int c, r;
+            bool changed = false;
+            if (int.TryParse((pc ?? "").Trim(), out c) && c >= 4 && c <= 60 && c != _room.Cols)
+            { _room.Cols = c; changed = true; }
+            if (int.TryParse((pr ?? "").Trim(), out r) && r >= 3 && r <= 45 && r != _room.Rows)
+            { _room.Rows = r; changed = true; }
+            if (!changed) return;
+            ClampAllBlocks();
+            RedrawCanvas();
+            Status("房间大小 " + _room.Cols + "×" + _room.Rows);
+        }
+
+        private void ClampAllBlocks()
+        {
+            foreach (var b in _room.Blocks)
+            {
+                b.Col = Clamp(b.Col, 0, Math.Max(0, _room.Cols * SUB - b.Cols * SUB));
+                b.Row = Clamp(b.Row, 0, Math.Max(0, _room.Rows * SUB - b.Rows * SUB));
+            }
+        }
+
+        private static bool IsHexColor(string s)
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(s ?? "", "^#[0-9A-Fa-f]{6}$");
+        }
+
+        private void CanvasScroll_Loaded(object sender, RoutedEventArgs e) { RedrawCanvas(); }
+
+        // ---------- 画布绘制 ----------
+        private void RedrawCanvas()
+        {
+            if (_room == null || roomCanvas == null) return;
+            ThemePreset.Current = ThemePreset.Get(_room.ThemeKey);
+            var th = ThemePreset.Current;
+            double w = _room.Cols * CELL, h = _room.Rows * CELL;
+            roomCanvas.Width = w; roomCanvas.Height = h;
+            canvasWrap.Width = w; canvasWrap.Height = h;
+
+            try { roomCanvas.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_room.FloorColor)); }
+            catch { roomCanvas.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(th.Floor)); }
+
+            try { canvasScroll.Background = new SolidColorBrush(th.CanvasBg); } catch { }
+            try { canvasHint.Foreground = new SolidColorBrush(th.HintFg); } catch { }
+
+            roomCanvas.Children.Clear();
+            _visuals.Clear();
+
+            Color gridColor;
+            try { gridColor = (Color)ColorConverter.ConvertFromString(_room.GridColor); }
+            catch { gridColor = ThemePreset.C(th.Grid); }
+            var fine = new SolidColorBrush(gridColor) { Opacity = 0.45 };
+            var major = new SolidColorBrush(gridColor) { Opacity = 1.0 };
+            double step = CELL / SUB;
+
+            int nx = _room.Cols * SUB, ny = _room.Rows * SUB;
+            for (int i = 1; i < nx; i++)
+            {
+                double x = i * step;
+                bool isMajor = (i % SUB == 0);
+                roomCanvas.Children.Add(new System.Windows.Shapes.Line
+                {
+                    X1 = x, Y1 = 0, X2 = x, Y2 = h,
+                    Stroke = isMajor ? major : fine,
+                    StrokeThickness = isMajor ? 1 : 0.6,
+                    SnapsToDevicePixels = true,
+                    IsHitTestVisible = false
+                });
+            }
+            for (int i = 1; i < ny; i++)
+            {
+                double y = i * step;
+                bool isMajor = (i % SUB == 0);
+                roomCanvas.Children.Add(new System.Windows.Shapes.Line
+                {
+                    X1 = 0, Y1 = y, X2 = w, Y2 = y,
+                    Stroke = isMajor ? major : fine,
+                    StrokeThickness = isMajor ? 1 : 0.6,
+                    SnapsToDevicePixels = true,
+                    IsHitTestVisible = false
+                });
+            }
+
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cols <= 0) b.Cols = 2;
+                if (b.Rows <= 0) b.Rows = 2;
+                var bv = new BlockVisual(b, this);
+                bv.Render();
+                Canvas.SetLeft(bv, b.Col * SNAP);
+                Canvas.SetTop(bv, b.Row * SNAP);
+                roomCanvas.Children.Add(bv);
+                if (!_visuals.ContainsKey(b.Id)) _visuals[b.Id] = bv;
+            }
+            canvasHint.Visibility = _room.Blocks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RefreshModelStats();
+        }
+
+        private void RenderBlock(BlockInstance b)
+        {
+            if (b == null) return;
+            BlockVisual v;
+            if (_visuals.TryGetValue(b.Id, out v)) v.Render();
+        }
+
+        // ---------- 缩放 / 平移 / 居中 ----------
+        // 以 focus（鼠标所指的点）为锚点缩放：缩放前后“光标下的那块地板”不动
+        private void ApplyZoom(double newZoom, Point focus)
+        {
+            newZoom = Math.Max(0.3, Math.Min(4.0, newZoom));
+            if (Math.Abs(newZoom - _zoom) < 0.0001) return;
+            try
+            {
+                canvasScroll.UpdateLayout();
+                // 光标下对应的画布内容坐标（未缩放坐标，含 canvasWrap 的边距）
+                Point contentPt = canvasScroll.TranslatePoint(focus, canvasWrap);
+
+                _zoom = newZoom;
+                zoomTransform.ScaleX = zoomTransform.ScaleY = _zoom;
+                btnZoomReset.Content = ((int)Math.Round(_zoom * 100)) + "%";
+                canvasScroll.UpdateLayout();
+
+                // 缩放后这个内容点跑到哪了，把差值补回滚动偏移，让它回到光标下
+                Point after = canvasWrap.TranslatePoint(contentPt, canvasScroll);
+                canvasScroll.ScrollToHorizontalOffset(Math.Max(0, canvasScroll.HorizontalOffset + (after.X - focus.X)));
+                canvasScroll.ScrollToVerticalOffset(Math.Max(0, canvasScroll.VerticalOffset + (after.Y - focus.Y)));
+            }
+            catch { }
+        }
+
+        private void CanvasScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            e.Handled = true;
+            double factor = e.Delta > 0 ? 1.1 : (1.0 / 1.1);
+            ApplyZoom(_zoom * factor, e.GetPosition(canvasScroll));
+        }
+
+        private void SetZoom(double z)
+        {
+            _zoom = Math.Max(0.3, Math.Min(4.0, z));
+            zoomTransform.ScaleX = zoomTransform.ScaleY = _zoom;
+            btnZoomReset.Content = ((int)Math.Round(_zoom * 100)) + "%";
+        }
+
+        // 载入房间 / F5：整块地板最多 100% 缩到能看全，然后居中
+        private void RequestFit()
+        {
+            _fitUntil = DateTime.Now.AddSeconds(2.5);
+            FitView();
+        }
+
+        private void FitView()
+        {
+            if (_room == null) return;
+            try
+            {
+                canvasScroll.UpdateLayout();
+                double vw = canvasScroll.ViewportWidth > 0 ? canvasScroll.ViewportWidth : canvasScroll.ActualWidth;
+                double vh = canvasScroll.ViewportHeight > 0 ? canvasScroll.ViewportHeight : canvasScroll.ActualHeight;
+                double rw = roomCanvas.ActualWidth, rh = roomCanvas.ActualHeight;
+                if (vw < 20 || vh < 20 || rw < 20 || rh < 20) return;
+                double scale = Math.Min((vw - 28) / rw, (vh - 28) / rh);
+                if (scale > 1.0) scale = 1.0;
+                SetZoom(scale);
+                canvasScroll.UpdateLayout();
+                CenterView();
+            }
+            catch { }
+        }
+
+        private void BtnZoomIn_Click(object sender, RoutedEventArgs e) { ApplyZoom(_zoom * 1.2, new Point(canvasScroll.ActualWidth / 2, canvasScroll.ActualHeight / 2)); }
+        private void BtnZoomOut_Click(object sender, RoutedEventArgs e) { ApplyZoom(_zoom / 1.2, new Point(canvasScroll.ActualWidth / 2, canvasScroll.ActualHeight / 2)); }
+        private void BtnZoomReset_Click(object sender, RoutedEventArgs e) { ApplyZoom(1.0, new Point(canvasScroll.ActualWidth / 2, canvasScroll.ActualHeight / 2)); }
+        private void BtnCenter_Click(object sender, RoutedEventArgs e) { FitView(); }
+
+        private void CenterView()
+        {
+            if (_room == null) return;
+            try
+            {
+                canvasScroll.UpdateLayout();
+                Point p = roomCanvas.TranslatePoint(new Point(0, 0), canvasScroll);
+                double rw = roomCanvas.ActualWidth * _zoom;
+                double rh = roomCanvas.ActualHeight * _zoom;
+                double vw = canvasScroll.ViewportWidth > 0 ? canvasScroll.ViewportWidth : canvasScroll.ActualWidth;
+                double vh = canvasScroll.ViewportHeight > 0 ? canvasScroll.ViewportHeight : canvasScroll.ActualHeight;
+                double nx = canvasScroll.HorizontalOffset + p.X + rw / 2 - vw / 2;
+                double ny = canvasScroll.VerticalOffset + p.Y + rh / 2 - vh / 2;
+                canvasScroll.ScrollToHorizontalOffset(Math.Max(0, nx));
+                canvasScroll.ScrollToVerticalOffset(Math.Max(0, ny));
+            }
+            catch { }
+        }
+
+        private void CanvasScroll_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.MiddleButton != MouseButtonState.Pressed) return;
+            e.Handled = true;
+            _panning = true;
+            _panStart = e.GetPosition(canvasScroll);
+            _panH = canvasScroll.HorizontalOffset;
+            _panV = canvasScroll.VerticalOffset;
+            canvasScroll.CaptureMouse();
+            Cursor = Cursors.Hand;
+        }
+        private void CanvasScroll_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_panning) return;
+            Point p = e.GetPosition(canvasScroll);
+            canvasScroll.ScrollToHorizontalOffset(Math.Max(0, _panH - (p.X - _panStart.X)));
+            canvasScroll.ScrollToVerticalOffset(Math.Max(0, _panV - (p.Y - _panStart.Y)));
+        }
+        private void CanvasScroll_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_panning) return;
+            _panning = false;
+            canvasScroll.ReleaseMouseCapture();
+            Cursor = Cursors.Arrow;
+        }
+
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            base.OnPreviewKeyDown(e);
+            if (e.OriginalSource is TextBox || e.OriginalSource is ComboBox) return;
+            bool handled = IsFunctionKey(e.Key);
+            HandleFunctionKey(e.Key);
+            if (handled) e.Handled = true;
+        }
+
+        private static bool IsFunctionKey(Key key)
+        {
+            return key == Key.F1 || key == Key.F2 || key == Key.F3 || key == Key.F4 || key == Key.F5
+                   || key == Key.Left || key == Key.Right || key == Key.Up || key == Key.Down || key == Key.Delete;
+        }
+
+        // 功能键统一入口；浮层面板拿到焦点时也会把 F 键转发到这里
+        internal void HandleFunctionKey(Key key)
+        {
+            double step = 60;
+            switch (key)
+            {
+                case Key.F1: ToggleLibPane(); break;
+                case Key.F2: ShowRoomPanel(); break;
+                case Key.F3: ToggleStats(); break;
+                case Key.F4: ShowCellPanel(); break;
+                case Key.F5: FitView(); break;
+                case Key.Left: canvasScroll.ScrollToHorizontalOffset(Math.Max(0, canvasScroll.HorizontalOffset - step)); break;
+                case Key.Right: canvasScroll.ScrollToHorizontalOffset(canvasScroll.HorizontalOffset + step); break;
+                case Key.Up: canvasScroll.ScrollToVerticalOffset(Math.Max(0, canvasScroll.VerticalOffset - step)); break;
+                case Key.Down: canvasScroll.ScrollToVerticalOffset(canvasScroll.VerticalOffset + step); break;
+                case Key.Delete: DeleteSelectedBlock(); break;
+            }
+        }
+
+        // ---------- 面板开关 ----------
+        // 注意：点击 ToggleButton 时 WPF 已经先翻转过 IsChecked，这里不能再翻一次
+        private void ApplyLibPane(bool on)
+        {
+            btnLibPane.IsChecked = on;
+            colLib.Width = new GridLength(on ? 252 : 0);
+        }
+
+        private void ToggleLibPane() { ApplyLibPane(btnLibPane.IsChecked != true); }
+
+        private void BtnLibPane_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyLibPane(btnLibPane.IsChecked == true);
+        }
+
+        private void ApplyStats(bool on)
+        {
+            btnStatsToggle.IsChecked = on;
+            statsPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ToggleStats() { ApplyStats(btnStatsToggle.IsChecked != true); }
+
+        private void BtnStatsToggle_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyStats(btnStatsToggle.IsChecked == true);
+        }
+
+        private void BtnRoomPane_Click(object sender, RoutedEventArgs e) { ShowRoomPanel(); }
+
+        private void BtnCellPane_Click(object sender, RoutedEventArgs e) { ShowCellPanel(); }
+
+        // 房间属性(F2) 和 工位详情(F4) 互斥：同一时刻只开一个；
+        // 再按同一个键 = 关掉它；开一个之前先关掉另一个。
+        private void ShowRoomPanel()
+        {
+            // 房间属性已开着 → 关掉（toggle 关）
+            if (_roomPanel != null && _roomPanel.IsVisible)
+            {
+                _roomPanel.Close();
+                _roomPanel = null;
+                return;
+            }
+            // 先关掉另一个面板，避免两个同时开卡住
+            if (_cellPanel != null)
+            {
+                _cellPanel.Close();
+                _cellPanel = null;
+            }
+            if (_roomPanel == null)
+            {
+                _roomPanel = new RoomPanelWindow(this);
+                _roomPanel.Owner = this;
+                _roomPanel.Closed += (s, e) => _roomPanel = null;
+                _roomPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 380);
+                _roomPanel.Top = Math.Max(20, this.Top + 100);
+            }
+            _roomPanel.Refresh();
+            _roomPanel.Show();
+            _roomPanel.Activate();
+        }
+
+        private void ShowCellPanel()
+        {
+            // 工位详情已开着 → 关掉（toggle 关）
+            if (_cellPanel != null && _cellPanel.IsVisible)
+            {
+                _cellPanel.Close();
+                _cellPanel = null;
+                return;
+            }
+            // 先关掉另一个面板
+            if (_roomPanel != null)
+            {
+                _roomPanel.Close();
+                _roomPanel = null;
+            }
+            if (_cellPanel == null)
+            {
+                _cellPanel = new CellPanelWindow(this);
+                _cellPanel.Owner = this;
+                _cellPanel.Closed += (s, e) => _cellPanel = null;
+                _cellPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 400);
+                _cellPanel.Top = Math.Max(20, this.Top + 100);
+            }
+            _cellPanel.Bind(_selBlock, _selCell, RoomLocked);
+            _cellPanel.Show();
+            _cellPanel.Activate();
+        }
+
+        // ================= 机型颜色（只在机器统计面板里设定） =================
+        private void RebuildModelColors()
+        {
+            _modelColors.Clear();
+            if (_app.ModelColors != null)
+                foreach (var e in _app.ModelColors)
+                    if (e != null && !string.IsNullOrEmpty(e.Model) && !string.IsNullOrEmpty(e.Color))
+                        _modelColors[e.Model.Trim()] = e.Color;
+        }
+
+        internal string ModelColorHex(string model)
+        {
+            if (string.IsNullOrEmpty(model)) return null;
+            string hex;
+            return _modelColors.TryGetValue(model.Trim(), out hex) ? hex : null;
+        }
+
+        private void SetModelColor(string model, string hex)
+        {
+            if (string.IsNullOrEmpty(model) || string.IsNullOrEmpty(hex)) return;
+            _modelColors[model] = hex;
+            if (_app.ModelColors == null) _app.ModelColors = new List<ModelColorEntry>();
+            var e = _app.ModelColors.FirstOrDefault(x => string.Equals(x.Model, model, StringComparison.OrdinalIgnoreCase));
+            if (e == null) { e = new ModelColorEntry { Model = model }; _app.ModelColors.Add(e); }
+            e.Color = hex;
+            RedrawCanvas();
+            Status("机型「" + model + "」的字色 → " + hex);
+        }
+
+        private void PickModelColor(string model)
+        {
+            string cur = ModelColorHex(model);
+            if (string.IsNullOrEmpty(cur)) cur = "#2980B9";
+            string hex = ModelColorWindow.Pick(this, model, cur);
+            if (string.IsNullOrEmpty(hex)) return;
+            SetModelColor(model, hex);
+        }
+
+        // ================= 底部机器统计面板 =================
+        // 统计规则跟网页版一致：按主机型号栏拆，忽略括号内容，+ / 空格 都算分隔
+        // 有机器没人 = 型号有值且人名为空 → 空闲 +1
+        private void RefreshModelStats()
+        {
+            if (statsHost == null || _room == null) return;
+            idle.Clear();
+            var total = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cells == null) continue;
+                foreach (var c in b.Cells)
+                {
+                    foreach (var m in ComputerUtil.Models(c.Computer))
+                    {
+                        if (!total.ContainsKey(m)) total[m] = 0;
+                        total[m]++;
+                        if (string.IsNullOrEmpty((c.Name ?? "").Trim()))
+                        {
+                            if (!idle.ContainsKey(m)) idle[m] = 0;
+                            idle[m]++;
+                        }
+                    }
+                }
+            }
+
+            statsHost.Children.Clear();
+            int machines = 0, idleSum = 0;
+            foreach (var kv in total) machines += kv.Value;
+            foreach (var kv in idle) idleSum += kv.Value;
+            statsSummary.Text = total.Count + " 种机型 · " + machines + " 台机器 · " + idleSum + " 台空闲";
+
+            if (total.Count == 0)
+            {
+                statsHost.Children.Add(new TextBlock
+                {
+                    Text = "暂无机器数据 —— 在工位「主机型号」里写了型号就会自动统计。",
+                    FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 6, 0, 0)
+                });
+                return;
+            }
+
+            var models = new List<string>(total.Keys);
+            models.Sort(delegate (string a, string b)
+            {
+                int d = total[b].CompareTo(total[a]);
+                return d != 0 ? d : string.Compare(a, b, StringComparison.CurrentCulture);
+            });
+
+            foreach (var model in models)
+            {
+                statsHost.Children.Add(MakeModelCard(model, total[model],
+                    idle.ContainsKey(model) ? idle[model] : 0));
+            }
+        }
+
+        private readonly Dictionary<string, int> idle = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        private Border MakeModelCard(string model, int total, int idleCount)
+        {
+            var th = ThemePreset.Current;
+            var card = new Border
+            {
+                Width = 132, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(8, 5, 8, 5),
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Color.FromRgb(35, 42, 52)),
+                BorderBrush = new SolidColorBrush(
+                    string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase)
+                        ? Color.FromRgb(255, 20, 147) : Color.FromRgb(58, 68, 82)),
+                BorderThickness = new Thickness(1)
+            };
+            var sp = new StackPanel();
+
+            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            string hex = ModelColorHex(model);
+            var swatch = new Border
+            {
+                Width = 26, Height = 15, CornerRadius = new CornerRadius(3), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(string.IsNullOrEmpty(hex) ? Color.FromRgb(41, 128, 185) : SafeColor(hex, Color.FromRgb(41, 128, 185))),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(90, 100, 116)), BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "点这里改这个机型的字色"
+            };
+            swatch.MouseLeftButtonDown += (s, e) => { e.Handled = true; PickModelColor(model); };
+            head.Children.Add(swatch);
+            head.Children.Add(new TextBlock
+            {
+                Text = model, FontSize = 11.5, FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, ToolTip = model
+            });
+            sp.Children.Add(head);
+
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+            line.Children.Add(new TextBlock
+            {
+                Text = "总数 ", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+            });
+            line.Children.Add(new TextBlock
+            {
+                Text = total.ToString(CultureInfo.InvariantCulture), FontSize = 11, FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242))
+            });
+            var idleTb = new TextBlock
+            {
+                Text = "空闲 " + idleCount, FontSize = 10.5, Margin = new Thickness(9, 0, 0, 0),
+                Foreground = new SolidColorBrush(idleCount > 0
+                    ? Color.FromRgb(46, 204, 113) : Color.FromRgb(120, 132, 146)),
+                Cursor = idleCount > 0 ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = idleCount > 0 ? "点一下高亮这个机型的空闲工位（再点取消）" : "没有空闲机位"
+            };
+            if (idleCount > 0)
+                idleTb.MouseLeftButtonDown += (s, e) => { e.Handled = true; ToggleIdleModel(model); };
+            line.Children.Add(idleTb);
+            sp.Children.Add(line);
+
+            card.Child = sp;
+            return card;
+        }
+
+        private void ToggleIdleModel(string model)
+        {
+            _idleModel = string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase) ? null : model;
+            RedrawCanvas();
+            Status(_idleModel == null ? "已取消空闲高亮" : "高亮「" + _idleModel + "」的空闲工位（再点一次取消）");
+        }
+
+        // 格子闪耀颜色：搜索命中 = 亮粉；空闲机型 = 深一号的粉
+        internal Color? FlashColorFor(WorkCellData cell)
+        {
+            if (cell == null) return null;
+            if (_flashSet.Contains(cell)) return Color.FromRgb(0xFF, 0x2D, 0x9B);
+            if (!string.IsNullOrEmpty(_idleModel) && string.IsNullOrEmpty((cell.Name ?? "").Trim())
+                && ComputerUtil.HasModel(cell.Computer, _idleModel))
+                return Color.FromRgb(0xFF, 0x14, 0x93);
+            return null;
+        }
+
+        // ================= 搜索 =================
+        private void BtnSearch_Click(object sender, RoutedEventArgs e) { DoSearch(); }
+
+        private void BtnSearchClear_Click(object sender, RoutedEventArgs e)
+        {
+            txtSearch.Text = "";
+            ClearSearch();
+        }
+
+        private void TxtSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (searchHint != null)
+                searchHint.Visibility = string.IsNullOrEmpty((txtSearch.Text ?? "")) ?
+                    Visibility.Visible : Visibility.Collapsed;
+            if (string.IsNullOrEmpty((txtSearch.Text ?? "").Trim())) ClearSearch();
+        }
+
+        private void TxtSearch_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter) { DoSearch(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { txtSearch.Text = ""; ClearSearch(); e.Handled = true; }
+            else if (e.Key == Key.Down && _hits.Count > 0)
+            {
+                _hitIdx = (_hitIdx + 1) % _hits.Count;
+                FocusHit(true);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Up && _hits.Count > 0)
+            {
+                _hitIdx = (_hitIdx - 1 + _hits.Count) % _hits.Count;
+                FocusHit(true);
+                e.Handled = true;
+            }
+        }
+
+        private void DoSearch()
+        {
+            string q = (txtSearch.Text ?? "").Trim();
+            if (q.Length == 0) { ClearSearch(); return; }
+
+            if (!string.Equals(q, _hitQuery, StringComparison.OrdinalIgnoreCase))
+            {
+                _hitQuery = q;
+                _hitIdx = -1;
+                RebuildHits(q);
+                _flashSet.Clear();
+                foreach (var h in _hits) _flashSet.Add(h.Value);
+                RedrawCanvas();
+            }
+            if (_hits.Count == 0)
+            {
+                if (searchPopup != null) searchPopup.IsOpen = false;
+                Status("没找到「" + q + "」");
+                return;
+            }
+            _hitIdx = (_hitIdx + 1) % _hits.Count;
+            FocusHit(true);
+        }
+
+        // 跳到某个命中：选中 + 居中 + 重新画结果列表里的选中态
+        private void FocusHit(bool center)
+        {
+            if (_hitIdx < 0 || _hitIdx >= _hits.Count) return;
+            var hit = _hits[_hitIdx];
+            SelectCell(hit.Key, hit.Value);
+            if (center) CenterOnCell(hit.Key, hit.Value);
+            Status("命中 " + (_hitIdx + 1) + " / " + _hits.Count + " · " +
+                   (string.IsNullOrEmpty(hit.Value.Name) ? "空格位" : hit.Value.Name) +
+                   "（↑↓ 或再点搜索换一个）");
+            ShowSearchResults();
+        }
+
+        // 搜索框下面的结果下拉：显示命中列表，超过 5 行可上下滚动，点一行直接跳过去
+        private void ShowSearchResults()
+        {
+            if (searchPopup == null || searchResultsHost == null) return;
+            searchResultsHost.Children.Clear();
+            if (_hits.Count == 0) { searchPopup.IsOpen = false; return; }
+
+            searchPopHint.Text = "找到 " + _hits.Count + " 个 · 点一行跳过去（↑↓ 也能换）";
+
+            for (int i = 0; i < _hits.Count; i++)
+            {
+                int idx = i;
+                var b = _hits[i].Key;
+                var c = _hits[i].Value;
+                bool sel = (i == _hitIdx);
+                bool dual = c.Dual;
+
+                var row = new Border
+                {
+                    Background = new SolidColorBrush(sel ? Color.FromRgb(46, 58, 74) : Color.FromRgb(35, 42, 52)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(52, 61, 74)),
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(7, 5, 7, 5),
+                    Margin = new Thickness(0, 0, 0, 3),
+                    CornerRadius = new CornerRadius(5),
+                    Cursor = Cursors.Hand,
+                    Tag = idx
+                };
+                // 左侧粉色竖条（选中时亮）
+                var bar = new Border
+                {
+                    Width = 3, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 7, 0),
+                    Background = new SolidColorBrush(sel ? Color.FromRgb(0xFF, 0x2D, 0x9B)
+                        : (dual ? Color.FromRgb(30, 215, 106) : Color.FromRgb(74, 88, 104)))
+                };
+
+                var sp = new StackPanel();
+                var line1 = new StackPanel { Orientation = Orientation.Horizontal };
+                line1.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrEmpty(c.Name) ? "(空位)" : c.Name,
+                    FontSize = 12, FontWeight = FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(236, 241, 248))
+                });
+                line1.Children.Add(new TextBlock
+                {
+                    Text = "  " + CellLocation(b, c),
+                    FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(140, 154, 170)),
+                    VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1)
+                });
+                if (dual)
+                    line1.Children.Add(new TextBlock
+                    {
+                        Text = " 双网", FontSize = 10, FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush(Color.FromRgb(30, 215, 106)),
+                        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1)
+                    });
+                sp.Children.Add(line1);
+
+                string detail = "";
+                if (!string.IsNullOrEmpty(c.Port)) detail += "网线 " + c.Port;
+                string comp = ComputerUtil.Display(c.Computer);
+                if (comp.Length > 0) detail += (detail.Length > 0 ? " · " : "") + "机器 " + comp;
+                if (!string.IsNullOrEmpty(c.EmployeeId)) detail += (detail.Length > 0 ? " · " : "") + "工号 " + c.EmployeeId;
+                sp.Children.Add(new TextBlock
+                {
+                    Text = detail.Length > 0 ? detail : "（该格没有填写内容）",
+                    FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(158, 172, 188)),
+                    Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.Children.Add(bar);
+                Grid.SetColumn(sp, 1);
+                g.Children.Add(sp);
+                row.Child = g;
+
+                row.MouseEnter += (s, e) => { if (((int)((Border)s).Tag) != _hitIdx) ((Border)s).Background = new SolidColorBrush(Color.FromRgb(43, 52, 64)); };
+                row.MouseLeave += (s, e) => { if (((int)((Border)s).Tag) != _hitIdx) ((Border)s).Background = new SolidColorBrush(Color.FromRgb(35, 42, 52)); };
+                row.MouseLeftButtonDown += (s, e) =>
+                {
+                    e.Handled = true;
+                    _hitIdx = idx;
+                    FocusHit(true);
+                };
+
+                searchResultsHost.Children.Add(row);
+            }
+
+            searchPopup.IsOpen = true;
+
+            // 选中项滚进可视区
+            if (_hitIdx >= 0 && _hitIdx < searchResultsHost.Children.Count)
+            {
+                var el = searchResultsHost.Children[_hitIdx] as FrameworkElement;
+                if (el != null) el.BringIntoView();
+            }
+        }
+
+        // 结果列表里的位置描述：块名 + 第几列/第几行（大格坐标）
+        private string CellLocation(BlockInstance b, WorkCellData c)
+        {
+            if (b == null) return "";
+            int idx = b.Cells != null ? b.Cells.IndexOf(c) : -1;
+            string name = string.IsNullOrEmpty(b.Name) ? "工位块" : b.Name;
+            foreach (var slot in b.Layout())
+            {
+                if (!ReferenceEquals(slot.Cell, c)) continue;
+                int col = b.Col / SUB + slot.Col + 1;
+                int row = b.Row / SUB + slot.Row + 1;
+                return name + " 第" + col + "列" + row + "行";
+            }
+            return name + (idx >= 0 ? " 第" + (idx + 1) + "格" : "");
+        }
+
+        private void RebuildHits(string q)
+        {
+            _hits.Clear();
+            if (_room == null) return;
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cells == null) continue;
+                foreach (var c in b.Cells)
+                    if (MatchCell(c, q)) _hits.Add(new KeyValuePair<BlockInstance, WorkCellData>(b, c));
+            }
+        }
+
+        private static bool MatchCell(WorkCellData c, string q)
+        {
+            if (c == null) return false;
+            if ((c.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((c.EmployeeId ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((c.Port ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if ((c.Monitor ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (ComputerUtil.ContainsModel(c.Computer, q)) return true;
+            if (c.Machines != null)
+                foreach (var m in c.Machines)
+                {
+                    if ((m.Ip ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    if ((m.Mac ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    if ((m.EmployeeId ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    if ((m.Model ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    if ((m.Note ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+            return false;
+        }
+
+        private void ClearSearch()
+        {
+            bool had = _flashSet.Count > 0 || _hits.Count > 0;
+            if (searchPopup != null) searchPopup.IsOpen = false;
+            if (searchResultsHost != null) searchResultsHost.Children.Clear();
+            _hits.Clear();
+            _hitIdx = -1;
+            _hitQuery = "";
+            _flashSet.Clear();
+            if (had) { RedrawCanvas(); Status("已清空搜索，取消闪耀"); }
+        }
+
+        private void CenterOnCell(BlockInstance b, WorkCellData c)
+        {
+            if (b == null || c == null || roomCanvas == null) return;
+            foreach (var slot in b.Layout())
+            {
+                if (!ReferenceEquals(slot.Cell, c)) continue;
+                double x = b.Col * SNAP + slot.Col * CELL + slot.ColSpan * CELL / 2.0;
+                double y = b.Row * SNAP + slot.Row * CELL + slot.RowSpan * CELL / 2.0;
+                try
+                {
+                    canvasScroll.UpdateLayout();
+                    Point tp = roomCanvas.TranslatePoint(new Point(x, y), canvasScroll);
+                    double vw = canvasScroll.ViewportWidth > 0 ? canvasScroll.ViewportWidth : canvasScroll.ActualWidth;
+                    double vh = canvasScroll.ViewportHeight > 0 ? canvasScroll.ViewportHeight : canvasScroll.ActualHeight;
+                    canvasScroll.ScrollToHorizontalOffset(Math.Max(0, canvasScroll.HorizontalOffset + tp.X - vw / 2));
+                    canvasScroll.ScrollToVerticalOffset(Math.Max(0, canvasScroll.VerticalOffset + tp.Y - vh / 2));
+                }
+                catch { }
+                return;
+            }
+        }
+
+        // ---------- 工位库 ----------
+        private void RefreshLibrary()
+        {
+            _libRefreshing = true;
+            var list = new List<TemplateVm>();
+            for (int i = 0; i < _app.Library.Count; i++)
+                list.Add(new TemplateVm { T = _app.Library[i], Index = i + 1 });
+            object keep = libList.SelectedItem;
+            libList.ItemsSource = list;
+            _libRefreshing = false;
+        }
+
+        private void SelectTemplate(BlockTemplate t)
+        {
+            if (t == null) return;
+            _suppress = true;
+            txtLibName.Text = t.Name;
+            numLibRows.Text = t.Rows.ToString(CultureInfo.InvariantCulture);
+            numLibCols.Text = t.Cols.ToString(CultureInfo.InvariantCulture);
+            chkLeader.IsChecked = t.HasLeader;
+            _libLeaderVertical = t.HasLeader ? t.LeaderVertical : true;
+            _libLeaderPos = t.HasLeader ? t.LeaderPos : 0;
+            int ci = ColorIndex(t.Color);
+            libColor.SelectedIndex = ci >= 0 ? ci : 0;
+            _suppress = false;
+            UpdateLeaderUI();
+            UpdateShapeLocks();
+            UpdateLibHint();
+        }
+
+        private static readonly string[] COLORS = ThemePreset.BlockPalette;
+        private static int ColorIndex(string hex)
+        {
+            for (int i = 0; i < COLORS.Length; i++)
+                if (string.Equals(COLORS[i], hex, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
+        private TemplateVm SelectedTemplateVm() { return libList.SelectedItem as TemplateVm; }
+
+        private void LibList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_libRefreshing) return;
+            var vm = SelectedTemplateVm();
+            if (vm != null) SelectTemplate(vm.T);
+        }
+
+        private void LibList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if (item == null) { _libDragCandidate = null; return; }   // 点空白处不参与排序
+            if (!item.IsSelected) item.IsSelected = true;
+            _libDragStart = e.GetPosition(libList);
+            _libDragCandidate = libList.SelectedItem as TemplateVm;
+            _libReorderOn = false;
+        }
+
+        // 在列表里上下拖 = 调整顺序；拖出列表 = 变成拖到房间放置
+        private void LibList_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                if (_libReorderOn) FinishLibReorder(false, 0);
+                return;
+            }
+            if (_libDragCandidate == null) return;
+
+            Point p = e.GetPosition(libList);
+            if (!_libReorderOn &&
+                Math.Abs(p.X - _libDragStart.X) < 6 && Math.Abs(p.Y - _libDragStart.Y) < 6) return;
+
+            bool inside = p.X > -24 && p.Y > -24 &&
+                          p.X < libList.ActualWidth + 24 && p.Y < libList.ActualHeight + 24;
+
+            if (!_libReorderOn)
+            {
+                if (inside)
+                {
+                    _libReorderOn = true;
+                }
+                else { StartLibDragOut(); return; }
+            }
+
+            if (!inside) { StartLibDragOut(); return; }
+
+            LibInsertLineY(p.Y);
+        }
+
+        private void LibList_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_libReorderOn) return;
+            FinishLibReorder(true, e.GetPosition(libList).Y);
+            e.Handled = true;
+        }
+
+        // ---- 工位库顺序拖动 ----
+        private int LibInsertIndex(double y)
+        {
+            int idx = 0;
+            for (int i = 0; i < libList.Items.Count; i++)
+            {
+                var c = libList.ItemContainerGenerator.ContainerFromIndex(i) as FrameworkElement;
+                if (c == null) continue;
+                Point p = c.TranslatePoint(new Point(0, 0), libList);
+                if (y > p.Y + c.ActualHeight / 2) idx = i + 1;
+                else { idx = i; break; }
+            }
+            return idx;
+        }
+
+        private void LibInsertLineY(double y)
+        {
+            double top = 0;
+            int idx = LibInsertIndex(y);
+            if (idx <= 0) top = 0;
+            else
+            {
+                var c = libList.ItemContainerGenerator.ContainerFromIndex(Math.Min(idx - 1, libList.Items.Count - 1)) as FrameworkElement;
+                if (c != null) top = c.TranslatePoint(new Point(0, 0), libList).Y + c.ActualHeight;
+            }
+            libDropShift.Y = Math.Max(0, Math.Min(libList.ActualHeight - 1, top));
+            libDropLine.Visibility = Visibility.Visible;
+        }
+
+        private void HideLibDropLine() { libDropLine.Visibility = Visibility.Collapsed; }
+
+        private void FinishLibReorder(bool apply, double y)
+        {
+            bool was = _libReorderOn;
+            _libReorderOn = false;
+            HideLibDropLine();
+            var vm = _libDragCandidate;
+            _libDragCandidate = null;
+            if (!was || !apply || vm == null || vm.T == null) return;
+
+            int from = _app.Library.IndexOf(vm.T);
+            if (from < 0) return;
+            int to = LibInsertIndex(y);
+            if (to > from) to--;
+            if (to < 0) to = 0;
+            if (to > _app.Library.Count - 1) to = _app.Library.Count - 1;
+            if (to == from) return;
+            _app.Library.RemoveAt(from);
+            _app.Library.Insert(to, vm.T);
+            RefreshLibrary();
+            libList.SelectedIndex = to;
+            Status("工位库顺序已调整：第 " + (to + 1) + " 位 · " + vm.T.Name);
+        }
+
+        private void StartLibDragOut()
+        {
+            var vm = _libDragCandidate;
+            _libReorderOn = false;
+            _libDragCandidate = null;
+            HideLibDropLine();
+            if (vm == null || vm.T == null) return;
+            DragDrop.DoDragDrop(libList, vm.T.Id, DragDropEffects.Copy);
+        }
+
+        private static DependencyObject ParentOf(DependencyObject d)
+        {
+            if (d == null) return null;
+            try { return VisualTreeHelper.GetParent(d); }
+            catch
+            {
+                var fce = d as FrameworkContentElement;
+                return fce != null ? fce.Parent : null;
+            }
+        }
+
+        private static T FindAncestor<T>(DependencyObject d) where T : DependencyObject
+        {
+            while (d != null && !(d is T)) d = ParentOf(d);
+            return d as T;
+        }
+
+        // ---------- 设计器：领导位方向 / 位置 ----------
+        private void ChkLeader_Click(object sender, RoutedEventArgs e)
+        {
+            if (_suppress) return;
+            UpdateLeaderUI();
+            UpdateShapeLocks();
+            UpdateLibHint();
+        }
+
+        private void BtnLeaderDir_Click(object sender, RoutedEventArgs e)
+        {
+            _libLeaderVertical = !_libLeaderVertical;
+            UpdateLeaderUI();
+            UpdateShapeLocks();
+            UpdateLibHint();
+        }
+
+        private void BtnLeaderPos_Click(object sender, RoutedEventArgs e)
+        {
+            _libLeaderPos = (_libLeaderPos + 1) % 3;
+            UpdateLeaderUI();
+            UpdateShapeLocks();
+            UpdateLibHint();
+        }
+
+        private void UpdateLeaderUI()
+        {
+            bool has = chkLeader.IsChecked == true;
+            leaderRow.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            btnLeaderDir.Content = _libLeaderVertical ? "竖" : "横";
+            btnLeaderPos.Content = _libLeaderPos == 0 ? "单独" : (_libLeaderPos == 1 ? "左" : "右");
+        }
+
+        // 排 / 列 的锁定规则
+        private void UpdateShapeLocks()
+        {
+            bool has = chkLeader.IsChecked == true;
+            if (!has)
+            {
+                numLibRows.IsEnabled = true;
+                numLibCols.IsEnabled = true;
+                return;
+            }
+            if (_libLeaderVertical)
+            {
+                numLibRows.Text = "2";
+                numLibRows.IsEnabled = false;
+                if (_libLeaderPos == 0)
+                {
+                    numLibCols.Text = "1";
+                    numLibCols.IsEnabled = false;
+                }
+                else
+                {
+                    numLibCols.IsEnabled = true;
+                    int c;
+                    if (!int.TryParse(numLibCols.Text, out c) || c < 2) numLibCols.Text = "3";
+                }
+            }
+            else
+            {
+                numLibCols.Text = "2";
+                numLibCols.IsEnabled = false;
+                if (_libLeaderPos == 0)
+                {
+                    numLibRows.Text = "1";
+                    numLibRows.IsEnabled = false;
+                }
+                else
+                {
+                    numLibRows.IsEnabled = true;
+                    int r;
+                    if (!int.TryParse(numLibRows.Text, out r) || r < 2) numLibRows.Text = "3";
+                }
+            }
+        }
+
+        private void UpdateLibHint()
+        {
+            int r, c;
+            if (!int.TryParse(numLibRows.Text, out r)) r = 2;
+            if (!int.TryParse(numLibCols.Text, out c)) c = 2;
+            if (r < 1) r = 1;
+            if (c < 1) c = 1;
+            bool has = chkLeader.IsChecked == true;
+            int cells = has ? Math.Max(1, r * c - 1) : r * c;
+            string lead = "";
+            if (has)
+                lead = " · 领导位 " + (_libLeaderVertical ? "竖" : "横") + "·" +
+                       (_libLeaderPos == 0 ? "单独" : (_libLeaderPos == 1 ? "左" : "右"));
+            libHint.Text = r + " 排 × " + c + " 列 · " + cells + " 个工位" + lead;
+        }
+
+        private bool TryReadLibEditor(out BlockTemplate t)
+        {
+            t = null;
+            int rows, cols;
+            if (!int.TryParse(numLibRows.Text.Trim(), out rows)) rows = 2;
+            if (!int.TryParse(numLibCols.Text.Trim(), out cols)) cols = 2;
+            bool has = chkLeader.IsChecked == true;
+
+            if (has)
+            {
+                if (_libLeaderVertical)
+                {
+                    rows = 2;
+                    cols = _libLeaderPos == 0 ? 1 : Math.Max(2, cols);
+                }
+                else
+                {
+                    cols = 2;
+                    rows = _libLeaderPos == 0 ? 1 : Math.Max(2, rows);
+                }
+            }
+            if (rows < 1 || rows > 10 || cols < 1 || cols > 10)
+            {
+                MessageBox.Show("排、列范围 1~10", "提示");
+                return false;
+            }
+            if (rows >= 3 && cols >= 3)
+            {
+                MessageBox.Show("3×3 不行：中间那个工位的人出不来。\n请把排或列降到 2 以内。", "禁止 3×3");
+                return false;
+            }
+
+            string name = txtLibName.Text.Trim();
+            if (name.Length == 0) name = "工位块";
+
+            t = new BlockTemplate
+            {
+                Name = name,
+                Rows = rows,
+                Cols = cols,
+                Color = COLORS[Math.Max(0, libColor.SelectedIndex)],
+                HasLeader = has,
+                LeaderVertical = _libLeaderVertical,
+                LeaderPos = _libLeaderPos
+            };
+            return true;
+        }
+
+        private void BtnLibAdd_Click(object sender, RoutedEventArgs e)
+        {
+            BlockTemplate t;
+            if (!TryReadLibEditor(out t)) return;
+            _app.Library.Add(t);
+            RefreshLibrary();
+            libList.SelectedIndex = _app.Library.Count - 1;
+            Status("已添加第 " + _app.Library.Count + " 种工位块: " + t.Name);
+        }
+
+        private void BtnLibUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            var vm = SelectedTemplateVm();
+            if (vm == null) { MessageBox.Show("先在上面的列表里选中一个工位块", "提示"); return; }
+            BlockTemplate edit;
+            if (!TryReadLibEditor(out edit)) return;
+            var old = vm.T;
+            old.Name = edit.Name; old.Rows = edit.Rows; old.Cols = edit.Cols; old.Color = edit.Color;
+            old.HasLeader = edit.HasLeader; old.LeaderVertical = edit.LeaderVertical; old.LeaderPos = edit.LeaderPos;
+            RefreshLibrary();
+            for (int i = 0; i < _app.Library.Count; i++)
+                if (ReferenceEquals(_app.Library[i], old)) { libList.SelectedIndex = i; break; }
+            Status("已更新: " + old.Name);
+        }
+
+        private void BtnLibDel_Click(object sender, RoutedEventArgs e)
+        {
+            var vm = SelectedTemplateVm();
+            if (vm == null) { MessageBox.Show("先在上面的列表里选中一个工位块", "提示"); return; }
+            if (MessageBox.Show("删除模板「" + vm.T.Name + "」？\n已经放到房间里的工位块不受影响。", "确认",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            _app.Library.Remove(vm.T);
+            RefreshLibrary();
+            if (_app.Library.Count > 0) libList.SelectedIndex = 0;
+            Status("已删除模板");
+        }
+
+        // ---------- 拖放放置 ----------
+        private void RoomCanvas_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(typeof(string)) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void RoomCanvas_Drop(object sender, DragEventArgs e)
+        {
+            if (RoomLocked) { Status("房间已锁定，放不了新工位块（F2 里解锁）"); return; }
+            if (!e.Data.GetDataPresent(typeof(string))) return;
+            string id = (string)e.Data.GetData(typeof(string));
+            BlockTemplate t = _app.Library.FirstOrDefault(x => x.Id == id);
+            if (t == null) return;
+
+            Point p = e.GetPosition(roomCanvas);
+            int maxCol = Math.Max(0, _room.Cols * SUB - t.Cols * SUB);
+            int maxRow = Math.Max(0, _room.Rows * SUB - t.Rows * SUB);
+            int col = Clamp((int)Math.Round((p.X - t.Cols * CELL / 2) / SNAP), 0, maxCol);
+            int row = Clamp((int)Math.Round((p.Y - t.Rows * CELL / 2) / SNAP), 0, maxRow);
+
+            var b = new BlockInstance
+            {
+                TemplateId = t.Id, Name = t.Name,
+                Rows = t.Rows, Cols = t.Cols, Color = t.Color, Col = col, Row = row,
+                HasLeader = t.HasLeader, LeaderVertical = t.LeaderVertical, LeaderPos = t.LeaderPos
+            };
+            b.RebuildCells();
+            _room.Blocks.Add(b);
+            RedrawCanvas();
+            if (b.Cells.Count > 0) SelectCell(b, b.Cells[0]);
+            Status("已放置「" + t.Name + "」");
+        }
+
+        private static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+        private void RoomCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is Canvas || e.OriginalSource is System.Windows.Shapes.Line) ClearSelection();
+        }
+
+        // ---------- 块拖动（按小格吸附） ----------
+        internal void BeginBlockDrag(BlockVisual vis, MouseEventArgs e)
+        {
+            if (RoomLocked) { Status("房间已锁定，工位块拖不动（F2 里解锁）"); return; }
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return; // Ctrl 是格子互换
+            if (vis.Block.Locked) { Status("该工位块已固定，右键可以解除"); return; }
+            _dragBlock = true;
+            _dragVisual = vis;
+            Point p = e.GetPosition(roomCanvas);
+            _dragOffset = new Point(p.X - vis.Block.Col * SNAP, p.Y - vis.Block.Row * SNAP);
+            vis.CaptureMouse();
+        }
+
+        internal void MoveBlockDrag(BlockVisual vis, MouseEventArgs e)
+        {
+            if (!_dragBlock || _dragVisual != vis) return;
+            Point p = e.GetPosition(roomCanvas);
+            var b = vis.Block;
+            int maxCol = Math.Max(0, _room.Cols * SUB - b.Cols * SUB);
+            int maxRow = Math.Max(0, _room.Rows * SUB - b.Rows * SUB);
+            int col = Clamp((int)Math.Round((p.X - _dragOffset.X) / SNAP), 0, maxCol);
+            int row = Clamp((int)Math.Round((p.Y - _dragOffset.Y) / SNAP), 0, maxRow);
+            b.Col = col; b.Row = row;
+            Canvas.SetLeft(vis, col * SNAP);
+            Canvas.SetTop(vis, row * SNAP);
+        }
+
+        internal void EndBlockDrag(BlockVisual vis)
+        {
+            if (!_dragBlock || _dragVisual != vis) return;
+            _dragBlock = false;
+            vis.ReleaseMouseCapture();
+            Status("位置: 小格 (" + vis.Block.Col + "," + vis.Block.Row + ")");
+        }
+
+        // ---------- Ctrl 拖动单元格：两个格子的内容互换 ----------
+        // 领导位拖到小格子、小格子拖到领导位都可以；工位块锁不锁都能拖
+        internal void BeginCellDrag(UIElement src, BlockInstance b, WorkCellData c)
+        {
+            if (RoomLocked) { Status("房间已锁定，格子内容不能互换（F2 里解锁）"); return; }
+            if (b == null || c == null || src == null) return;
+            var payload = new CellDragPayload { Block = b, Cell = c };
+            Cursor old = Cursor;
+            Cursor = Cursors.Hand;
+            try
+            {
+                DragDrop.DoDragDrop(src, new DataObject(typeof(CellDragPayload), payload), DragDropEffects.Move);
+            }
+            catch (Exception ex) { App.Log("CELL DRAG EX: " + ex); }
+            finally { Cursor = old; }
+            RenderBlock(b);
+        }
+
+        internal void SwapCellData(BlockInstance fromBlock, WorkCellData from, BlockInstance toBlock, WorkCellData to)
+        {
+            if (from == null || to == null || ReferenceEquals(from, to)) return;
+            from.SwapWith(to);
+            RenderBlock(fromBlock);
+            RenderBlock(toBlock);
+            RefreshModelStats();
+            if (_selCell != null && _selBlock != null) SelectCell(_selBlock, _selCell);
+            Status("已互换两个格子：人名/型号/显示器/工号/IP/MAC 都跟着走，网线口号留在原位");
+        }
+
+        // ---------- 选中与属性 ----------
+        private void SelectCell(BlockInstance b, WorkCellData c)
+        {
+            var prevBlock = _selBlock;
+            if (b == null || c == null) { ClearSelection(); return; }
+            _selBlock = b; _selCell = c;
+
+            if (_cellPanel != null) _cellPanel.Bind(b, c, RoomLocked);
+
+            if (prevBlock != null && !ReferenceEquals(prevBlock, b)) RenderBlock(prevBlock);
+            RenderBlock(b);
+        }
+
+        internal void SelectCellExternal(BlockInstance b, WorkCellData c) { SelectCell(b, c); }
+
+        private void ClearSelection()
+        {
+            var prev = _selBlock;
+            _selBlock = null; _selCell = null;
+            if (_cellPanel != null) _cellPanel.Bind(null, null, RoomLocked);
+            if (prev != null) RenderBlock(prev);
+        }
+
+        // 浮层里的编辑动作统一从这里回流：重画该块 + 刷新统计 + 刷新标题
+        internal void CellEdited(BlockInstance b, WorkCellData c)
+        {
+            if (b != null) RenderBlock(b);
+            RefreshModelStats();
+            if (_cellPanel != null) _cellPanel.RefreshTitle();
+        }
+
+        internal void DeleteSelectedBlockFromPanel() { DeleteSelectedBlock(); }
+
+        // 双击工位：就地编辑（房间锁定时只提示，不给改）
+        internal void OpenCellEditor(BlockInstance b, WorkCellData c)
+        {
+            SelectCell(b, c);
+            if (RoomLocked)
+            {
+                Status("房间已锁定，内容不能改（F2 里解锁）");
+                return;
+            }
+            if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } _cellEditor = null; }
+            Point sp;
+            try { sp = ToDip(PointToScreen(Mouse.GetPosition(this))); }
+            catch { sp = new Point(400, 300); }
+            string title = b.Name + " · 第 " + (b.Cells.IndexOf(c) + 1) + " 格" + (c.IsLeader ? "（领导位）" : "");
+            var w = new CellEditorWindow(c, title, sp, delegate
+            {
+                CellEdited(b, c);
+                if (_cellPanel != null && ReferenceEquals(_selCell, c)) _cellPanel.Bind(b, c, RoomLocked);
+            });
+            w.Owner = this;
+            w.Closed += (s, e) => { _cellEditor = null; RefreshModelStats(); };
+            _cellEditor = w;
+            w.Show();
+        }
+
+        private void DeleteSelectedBlock()
+        {
+            if (_selBlock == null) return;
+            if (RoomLocked)
+            {
+                Status("房间已锁定，不能删除工位块（F2 里解锁）");
+                return;
+            }
+            if (_selBlock.Locked)
+            {
+                // 固定住的块：Delete 键直接不响应，按钮本身也是灰的
+                Status("「" + _selBlock.Name + "」已固定，不能删除（右键可解除固定）");
+                return;
+            }
+            if (MessageBox.Show("确定删除「" + _selBlock.Name + "」这个工位块？\n里面的数据会一起删掉。", "删除确认",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            _room.Blocks.Remove(_selBlock);
+            ClearSelection();
+            RedrawCanvas();
+            Status("已删除工位块");
+        }
+
+        internal void ToggleLock(BlockInstance b)
+        {
+            if (RoomLocked) { Status("房间已锁定，固定状态也改不了（F2 里解锁）"); return; }
+            b.Locked = !b.Locked;
+            BlockVisual v;
+            if (_visuals.TryGetValue(b.Id, out v)) v.RefreshLockMenu();
+            if (ReferenceEquals(b, _selBlock)) SelectCell(b, _selCell);
+            Status(b.Locked ? "已固定：拖不动、删不掉" : "已解除固定");
+        }
+
+        internal void DeleteBlockDirect(BlockInstance b)
+        {
+            if (RoomLocked) { Status("房间已锁定，不能删除工位块（F2 里解锁）"); return; }
+            if (b.Locked)
+            {
+                Status("「" + b.Name + "」已固定，不能删除（右键可解除固定）");
+                return;
+            }
+            if (MessageBox.Show("确定删除「" + b.Name + "」？", "删除确认",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            _room.Blocks.Remove(b);
+            if (ReferenceEquals(_selBlock, b)) ClearSelection();
+            RedrawCanvas();
+            Status("已删除工位块");
+        }
+
+        // ---------- 弹窗 ----------
+        // 屏幕坐标是物理像素，Window.Left/Top 是 DIP，125% 缩放下必须换算，否则弹窗位置偏移
+        private Point ToDip(Point p)
+        {
+            try
+            {
+                PresentationSource src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    Matrix m = src.CompositionTarget.TransformToDevice;
+                    if (m.M11 > 0) p.X /= m.M11;
+                    if (m.M22 > 0) p.Y /= m.M22;
+                }
+            }
+            catch { }
+            return p;
+        }
+
+        internal void ShowMachinePopup(UIElement anchor, WorkCellData c)
+        {
+            new PopupWindow(anchor, c, ToDip(PointToScreenFromCanvas(anchor))).Show();
+        }
+
+        private Point PointToScreenFromCanvas(UIElement el)
+        {
+            try
+            {
+                Point p = el.TransformToVisual(roomCanvas).Transform(new Point(0, 0));
+                return roomCanvas.PointToScreen(new Point(p.X, p.Y + CELL * 0.2));
+            }
+            catch { return new Point(200, 200); }
+        }
+
+        // ---------- 存档 ----------
+        // 两段式：第一下只把按钮变成醒目的确认态，第二下才真正覆盖存档文件。
+        private void BtnSave_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_saveArmed) { ArmSave(); return; }
+            DisarmSave();
+            DoSave();
+        }
+
+        private void ArmSave()
+        {
+            _saveArmed = true;
+            btnSave.Content = "确认覆盖？再按一次";
+            btnSave.Background = new SolidColorBrush(Color.FromRgb(0x8A, 0x5A, 0x12));
+            btnSave.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE0, 0xA8, 0x30));
+            btnSave.BorderThickness = new Thickness(2);
+            btnSave.Foreground = Brushes.White;
+            btnSave.FontWeight = FontWeights.Bold;
+            btnSave.ToolTip = "再按一次就覆盖写入 " + _curSavePath;
+            Status("注意：存档会覆盖 " + _curSavePath + "，再按一次才真正保存（6 秒内有效）");
+            _saveArmTimer.Stop();
+            _saveArmTimer.Start();
+        }
+
+        private void DisarmSave()
+        {
+            _saveArmed = false;
+            _saveArmTimer.Stop();
+            btnSave.Content = "保存存档";
+            btnSave.ClearValue(Button.BackgroundProperty);
+            btnSave.ClearValue(Button.BorderBrushProperty);
+            btnSave.ClearValue(Button.BorderThicknessProperty);
+            btnSave.ClearValue(Button.ForegroundProperty);
+            btnSave.ClearValue(Button.FontWeightProperty);
+            btnSave.ToolTip = "保存存档（会覆盖当前存档文件，需连按两次确认）";
+        }
+
+        private void DoSave()
+        {
+            try
+            {
+                ApplyRoomSettings();
+                SyncRoom();
+                Storage.Save(_curSavePath, _app);
+
+                // 写回后立即读一遍，核对房间数、当前房间、每个房间的块数，防止串房
+                int savedCount = _app.Rooms.Count;
+                string activeName = _room != null ? _room.Name : "";
+                var check = Storage.Load(_curSavePath);
+                bool ok = check != null && check.Rooms.Count == savedCount
+                          && check.Rooms.Any(r => r.Id == _app.ActiveRoomId && r.Name == activeName);
+                if (!ok)
+                {
+                    MessageBox.Show("存档写回核对失败，请重新保存一次。", "存档校验");
+                    return;
+                }
+                UpdateSavePathText();
+                Status("已保存 " + savedCount + " 个房间，当前「" + activeName + "」· " + _curSavePath);
+            }
+            catch (Exception ex) { MessageBox.Show("保存失败: " + ex.Message, "错误"); }
+        }
+
+        private void BtnLoad_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Filter = "工位存档 (*.json)|*.json|所有文件 (*.*)|*.*",
+                Title = "选择工位存档",
+                InitialDirectory = System.IO.Path.GetDirectoryName(_curSavePath)
+            };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                var loaded = Storage.Load(dlg.FileName);
+                if (loaded.Rooms == null || loaded.Rooms.Count == 0) throw new Exception("存档内没有房间");
+                if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
+                Storage.Migrate(loaded);
+                _curSavePath = dlg.FileName;
+                _app = loaded;
+                ClearPendingRoomSettings();
+                _room = _app.Rooms.FirstOrDefault(r => r.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
+                ClearSelection();
+                ClearSearch();
+                RebuildModelColors();
+                ApplyRoomFieldsFromData();
+                RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
+                if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
+                RequestFit();
+                Status("已读取: " + dlg.FileName);
+            }
+            catch (Exception ex) { MessageBox.Show("读取失败: " + ex.Message, "错误"); }
+        }
+
+        private void SyncRoom()
+        {
+            if (_room == null) return;
+            _app.ActiveRoomId = _room.Id;
+        }
+
+        // ---------- 导入 / 同步 ----------
+        private void BtnImport_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Filter = "Excel (*.xlsx)|*.xlsx",
+                Title = "选择人员/机器表格",
+                InitialDirectory = System.IO.Path.GetDirectoryName(_curSavePath)
+            };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                _machines = Storage.ReadMachines(dlg.FileName);
+                Status("已读取 " + _machines.Count + " 人，点「同步数据」填入工位");
+                MessageBox.Show("读取到 " + _machines.Count + " 人。\n再点「同步数据」，会按人名自动填入型号 / IP / MAC / 工号。", "导入成功");
+            }
+            catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); }
+        }
+
+        private void BtnSync_Click(object sender, RoutedEventArgs e)
+        {
+            if (_machines.Count == 0)
+            {
+                // 自动化测试用：WS_SYNC_FILE 直接指定表格，跳过选文件对话框
+                string envFile = Environment.GetEnvironmentVariable("WS_SYNC_FILE");
+                if (!string.IsNullOrEmpty(envFile) && System.IO.File.Exists(envFile))
+                {
+                    try { _machines = Storage.ReadMachines(envFile); }
+                    catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); return; }
+                }
+                else
+                {
+                    var dlg = new OpenFileDialog
+                    {
+                        Filter = "Excel (*.xlsx)|*.xlsx",
+                        InitialDirectory = System.IO.Path.GetDirectoryName(_curSavePath)
+                    };
+                    if (dlg.ShowDialog() != true) return;
+                    try { _machines = Storage.ReadMachines(dlg.FileName); }
+                    catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); return; }
+                }
+            }
+
+            int matched = 0, filled = 0, fuzzyMatched = 0;
+            var unmatched = new List<string>();
+            int skippedLocked = 0;
+            foreach (var room in _app.Rooms)
+            {
+                if (room.Locked) { skippedLocked++; continue; }
+                foreach (var b in room.Blocks)
+                    foreach (var cell in b.Cells)
+                    {
+                        string nm = (cell.Name ?? "").Trim();
+                        if (nm.Length == 0) continue;
+                        bool exact;
+                        List<MachineInfo> ms = SyncMatcher.Find(_machines, nm, out exact);
+                        if (ms == null)
+                        {
+                            if (!unmatched.Contains(nm)) unmatched.Add(nm);
+                            continue;
+                        }
+                        bool fuzzy = !exact;
+                        matched++;
+                        if (fuzzy) fuzzyMatched++;
+                        // 备注里写了"笔记本"的机器排到末尾：工位外面只显示固定机的型号，
+                        // 笔记本机器留在详情列表里垫底，不往格子的型号文字里写。
+                        Func<MachineInfo, bool> isLaptop = m =>
+                            m != null && (m.Note ?? "").IndexOf("笔记本", StringComparison.Ordinal) >= 0;
+                        // OrderBy 是稳定排序，同类机器之间保持表格原顺序
+                        var ordered = ms.OrderBy(m => isLaptop(m) ? 1 : 0).ToList();
+                        // 一个人名下最多认 4 台主机，多的不要
+                        var take = new List<MachineInfo>();
+                        for (int i = 0; i < ordered.Count && take.Count < ComputerUtil.MaxModels; i++) take.Add(ordered[i]);
+                        cell.Machines = take;
+                        // 一人两机 → “3010 3060”，中间一个空格，不再带 / 号。
+                        // 两台同型号就显示两遍（如 "3080 3080"）——它们是两台机器，型号相同而已，不去重。
+                        // 先只用非笔记本机器；万一这个人全是笔记本，才退而用笔记本填，避免格子空着。
+                        var models = new List<string>();
+                        foreach (var mi in take)
+                        {
+                            if (isLaptop(mi)) continue;
+                            foreach (var md in ComputerUtil.Models(mi.Model))
+                                if (models.Count < ComputerUtil.MaxModels) models.Add(md);
+                        }
+                        if (models.Count == 0)
+                            foreach (var mi in take)
+                                foreach (var md in ComputerUtil.Models(mi.Model))
+                                    if (models.Count < ComputerUtil.MaxModels) models.Add(md);
+                        if (models.Count > 0) { cell.Computer = string.Join(" ", models.ToArray()); filled++; }
+                        var emp = take.FirstOrDefault(m => !string.IsNullOrEmpty(m.EmployeeId));
+                        if (emp != null && string.IsNullOrEmpty(cell.EmployeeId)) cell.EmployeeId = emp.EmployeeId;
+                    }
+            }
+
+            RedrawCanvas();
+            if (_selBlock != null && _selCell != null) SelectCell(_selBlock, _selCell);
+            string lockTip = skippedLocked > 0 ? "（跳过 " + skippedLocked + " 个已锁房间）" : "";
+            Status("同步完成: 匹配 " + matched + " 个工位（模糊 " + fuzzyMatched + " 个），填入型号 " + filled + lockTip);
+
+            string tip = "";
+            if (unmatched.Count > 0)
+            {
+                int show = Math.Min(10, unmatched.Count);
+                tip = "\n\n没对上的名字（" + unmatched.Count + " 个）:\n" + string.Join("、", unmatched.GetRange(0, show).ToArray());
+                if (unmatched.Count > show) tip += " …";
+            }
+            MessageBox.Show("同步完成\n匹配工位: " + matched + "（其中模糊 " + fuzzyMatched + "）\n填入型号: " + filled + lockTip + tip,
+                "同步结果");
+        }
+
+        // 姓名在表格姓名列里找不到时：去每行的备注（含二维码列）里模糊找这个名字
+        // 只回机器信息，格子里的人名绝不动
+    }
+}

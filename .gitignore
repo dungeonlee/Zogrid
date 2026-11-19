@@ -1,0 +1,32 @@
+# 编译产物
+bin/
+obj/
+_t/
+
+# 调试截图 / 测试脚本 / 临时日志
+*.png
+_pid.txt
+verify_bg.txt
+verify_console.txt
+*.pyc
+__pycache__/
+
+# 测试用脚本（保留 build.py）
+final_verify.py
+shot.py
+shot_window.py
+smoke.py
+vclick.py
+vdrag.py
+verify.py
+verify2.py
+vfinal.py
+vinteract.py
+vmenu.py
+vprobe.py
+vstep.py
+vt.py
+
+# 交付目录里的旧版 / 初始备份
+交付/工位管理系统_旧版.exe
+交付/初始1.json
