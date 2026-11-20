@@ -11,8 +11,9 @@
     <OutputPath>bin\</OutputPath>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
-    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System"/>
@@ -40,11 +41,16 @@
     <Compile Include="MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Compile>
+    <Compile Include="AssemblyInfo.cs"/>
     <Compile Include="Models.cs"/>
     <Compile Include="Themes.cs"/>
     <Compile Include="Storage.cs"/>
     <Compile Include="Controls.cs"/>
     <Compile Include="Panels.cs"/>
+    <Compile Include="Printing.cs"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="app.ico" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

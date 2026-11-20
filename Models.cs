@@ -4,6 +4,14 @@ using System.Runtime.Serialization;
 
 namespace WorkstationStudio
 {
+    // 版本号唯一出处：改这里即可，窗口标题与 exe 属性同步（AssemblyInfo.cs 里的版本号也要一起改）
+    internal static class AppInfo
+    {
+        public const string Name = "工位管理系统";
+        public const string Version = "1.1";
+        public const string FullName = Name + " " + Version;
+    }
+
     // 一台机器（表格里一个人可能有内网/外网两条记录）
     [DataContract]
     public class MachineInfo

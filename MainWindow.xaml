@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="工位管理系统" Height="880" Width="1420"
+        Icon="app.ico"
         MinHeight="620" MinWidth="1020"
         WindowState="Maximized"
         WindowStartupLocation="CenterScreen"
@@ -60,12 +61,12 @@
                         <Border Width="1" Background="{StaticResource LineBrush}" Margin="4,0,12,0"/>
                         <ToggleButton x:Name="btnLibPane" Content="工位库 F1" Style="{StaticResource ToolToggle}"
                                       Click="BtnLibPane_Click" ToolTip="F1 显示/隐藏左侧工位库"/>
-                        <Button x:Name="btnRoomPane" Content="房间属性 F2" Style="{StaticResource ToolBtn}"
-                                Click="BtnRoomPane_Click" ToolTip="F2 弹出房间属性（房间名单、锁、格子大小、地板/格线色）"/>
+                        <ToggleButton x:Name="btnRoomPane" Content="房间属性 F2" Style="{StaticResource ToolToggle}"
+                                      Click="BtnRoomPane_Click" ToolTip="F2 弹出房间属性（房间名单、锁、格子大小、地板/格线色）"/>
                         <ToggleButton x:Name="btnStatsToggle" Content="机器统计 F3" Style="{StaticResource ToolToggle}" IsChecked="True"
                                       Click="BtnStatsToggle_Click" ToolTip="F3 显示/隐藏底部的机器统计面板（机型颜色只在这里改）"/>
-                        <Button x:Name="btnCellPane" Content="工位详情 F4" Style="{StaticResource ToolBtn}"
-                                Click="BtnCellPane_Click" ToolTip="F4 弹出选中工位的人名、机型、IP/MAC 详情"/>
+                        <ToggleButton x:Name="btnCellPane" Content="工位详情 F4" Style="{StaticResource ToolToggle}"
+                                      Click="BtnCellPane_Click" ToolTip="F4 弹出选中工位的人名、机型、IP/MAC 详情"/>
                         <Border Width="1" Background="{StaticResource LineBrush}" Margin="4,0,12,0"/>
                         <Button x:Name="btnCenter" Content="居中 F5" Style="{StaticResource ToolBtn}" Click="BtnCenter_Click"
                                 ToolTip="整块地板 100% 看全并居中"/>
@@ -239,13 +240,6 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                     </ScrollViewer>
-
-                    <!-- 房间锁提示 -->
-                    <Border x:Name="lockBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
-                            Margin="0,12,16,0" Background="#3A2A12" BorderBrush="#8A6A22" BorderThickness="1"
-                            CornerRadius="6" Padding="9,4" IsHitTestVisible="False" Visibility="Collapsed">
-                        <TextBlock Text="房间已锁定 · 内容不可改（F2 解锁）" FontSize="11" Foreground="#FFD98A"/>
-                    </Border>
                 </Grid>
             </Border>
         </Grid>

@@ -141,7 +141,10 @@ namespace WorkstationStudio
                 HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent,
                 Foreground = B(Sub), BorderThickness = new Thickness(0), Cursor = Cursors.Hand
             };
-            close.Click += (s, e) => w.Close();
+            close.Click += (s, e) => { w.Close(); FocusHelp.Restore(); };
+            // 任何方式关闭浮层（× / F2/F4 toggle / 互斥关掉），焦点都归位到主窗口，
+            // 防止透明浮层关闭后整个程序退到别的程序后面。
+            w.Closed += (s, e) => FocusHelp.Restore();
             DockPanel.SetDock(close, Dock.Right);
             head.Children.Add(close);
 
@@ -255,6 +258,16 @@ namespace WorkstationStudio
             };
             body.Children.Add(_hint);
 
+            // 打印：把这块地板上的全部工位按黑白线稿出一张布局图，走系统打印机
+            var printBtn = SmallBtn("打印房间布局", false);
+            printBtn.Height = 30;
+            printBtn.Margin = new Thickness(0, 12, 0, 0);
+            printBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            printBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            printBtn.ToolTip = "打印当前房间地板里的全部工位（黑白线稿，A4，调用系统打印机）";
+            printBtn.Click += (s, e) => _main.PrintRoomLayout();
+            body.Children.Add(printBtn);
+
             this.Loaded += (s, e) => Refresh();
         }
 
@@ -338,6 +351,7 @@ namespace WorkstationStudio
                 _lock.Background = PanelUi.B(room.Locked ? Color.FromRgb(0x7A, 0x5A, 0x1E) : PanelUi.Card);
                 _lock.Foreground = PanelUi.B(room.Locked ? Color.FromRgb(0xFF, 0xD9, 0x8A) : PanelUi.Text);
 
+                // 房间锁 = 大小不可改 + 工位不能移动 + 地板格线色不可改
                 _cols.IsEnabled = !room.Locked;
                 _rows.IsEnabled = !room.Locked;
                 _cols.Opacity = room.Locked ? 0.5 : 1;
@@ -353,8 +367,8 @@ namespace WorkstationStudio
                     _delRoomBtn.ToolTip = room.Locked ? "房间已锁定，先解锁再删" : "删除当前房间（两次确认）";
                 }
                 _hint.Text = room.Locked
-                    ? "房间已锁定：工位、文字、颜色都改不了；点右上「已锁」解锁。"
-                    : "锁上后这个房间的工位、文字、颜色都不能改。";
+                    ? "房间已锁定：房间大小、工位块位置/增删、地板格线色都不能改；工位内容仍可编辑、Ctrl 交换照常。点「已锁」解锁。"
+                    : "锁上后房间大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常。";
             }
             finally { _init = false; }
         }
@@ -551,16 +565,17 @@ namespace WorkstationStudio
                 _emp.Text = c.EmployeeId;
                 _dual.IsChecked = c.Dual;
 
+                // 房间锁定只锁布局（工位位置/增删、地板格线色），工位内容照样能编辑
                 foreach (var tb in new[] { _name, _port, _computer, _monitor, _emp })
-                    tb.IsReadOnly = roomLocked;
-                _dual.IsEnabled = !roomLocked;
-                _editBtn.IsEnabled = !roomLocked;
+                    tb.IsReadOnly = false;
+                _dual.IsEnabled = true;
+                _editBtn.IsEnabled = true;
 
                 // 换格子就回到只读，避免误改
                 _edit = false;
                 _editBtn.IsChecked = false;
                 _editBtn.Content = "编辑";
-                _editHint.Text = roomLocked ? "房间已锁" : "只读";
+                _editHint.Text = "只读";
 
                 RebuildMachines();
                 UpdateDeleteButton();
@@ -592,7 +607,6 @@ namespace WorkstationStudio
 
         private void ToggleEdit(bool on)
         {
-            if (_roomLocked) { _edit = false; _editBtn.IsChecked = false; return; }
             _edit = on;
             if (_edit && _cell != null && (_cell.Machines == null || _cell.Machines.Count == 0))
             {
@@ -607,7 +621,7 @@ namespace WorkstationStudio
 
         private void Field(object sender, TextChangedEventArgs e)
         {
-            if (_bind || _rebuild || _cell == null || _roomLocked) return;
+            if (_bind || _rebuild || _cell == null) return;
             _cell.Name = _name.Text;
             _cell.Port = _port.Text;
             _cell.Computer = _computer.Text;
@@ -637,7 +651,7 @@ namespace WorkstationStudio
             bool hasAny = list != null && list.Count > 0;
             _machineEmpty.Visibility = hasAny ? Visibility.Collapsed : Visibility.Visible;
             _machineScroll.Visibility = hasAny ? Visibility.Visible : Visibility.Collapsed;
-            _addBtn.Visibility = _edit && !_roomLocked ? Visibility.Visible : Visibility.Collapsed;
+            _addBtn.Visibility = _edit ? Visibility.Visible : Visibility.Collapsed;
             if (!hasAny) return;
 
             for (int i = 0; i < list.Count; i++)
@@ -674,7 +688,7 @@ namespace WorkstationStudio
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
                 Background = Brushes.Transparent, BorderThickness = new Thickness(0),
                 Foreground = PanelUi.B(Color.FromRgb(0xE0, 0x6C, 0x6C)), Cursor = Cursors.Hand,
-                Visibility = _edit && !_roomLocked ? Visibility.Visible : Visibility.Collapsed,
+                Visibility = _edit ? Visibility.Visible : Visibility.Collapsed,
                 ToolTip = "删除这台机器"
             };
             bool confirm = false;
@@ -709,13 +723,13 @@ namespace WorkstationStudio
                 Padding = new Thickness(2, 1, 2, 1), BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent, Foreground = PanelUi.B(PanelUi.Text),
                 CaretBrush = PanelUi.B(PanelUi.Accent),
-                IsReadOnly = !(_edit && !_roomLocked),
+                IsReadOnly = !_edit,
                 ToolTip = "主机名/型号，可改"
             };
             UiHelp.SelectAllOnDoubleClick(model);
             model.TextChanged += (s, e) =>
             {
-                if (_bind || _rebuild || _roomLocked) return;
+                if (_bind || _rebuild) return;
                 m.Model = model.Text;
                 // 格子里的型号栏空着就顺手补上，已有内容不动
                 if (string.IsNullOrEmpty((_cell.Computer ?? "").Trim())) _computer.Text = model.Text;
@@ -729,8 +743,8 @@ namespace WorkstationStudio
             g.Children.Add(MachineLine(2, "MAC", m.Mac, delegate (string v) { m.Mac = v; }));
             g.Children.Add(MachineLine(3, "备注", m.Note, delegate (string v) { m.Note = v; }));
 
-            // 左下角固态小点：只有「编辑中」且房间没锁时才能点，否则只读并变灰
-            bool canMark = _edit && !_roomLocked;
+            // 左下角固态小点：进入「编辑中」就能点（房间锁定只锁布局，不锁内容）
+            bool canMark = _edit;
             var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
             var dot = new System.Windows.Shapes.Ellipse
             {
@@ -740,13 +754,13 @@ namespace WorkstationStudio
                     : Color.FromRgb(70, 78, 92)),
                 Opacity = canMark ? 1.0 : 0.4,
                 Cursor = canMark ? Cursors.Hand : Cursors.Arrow,
-                ToolTip = !canMark ? (_roomLocked ? "房间已锁，不能标固态" : "点上面的「编辑」后才能标固态")
+                ToolTip = !canMark ? "点上面的「编辑」后才能标固态"
                                    : (m.IsSolid ? "已标固态（点一下取消）" : "点一下标成固态")
             };
             dot.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
-                if (!_edit || _roomLocked) return;   // 只读 / 锁定状态下点不动
+                if (!_edit) return;   // 只读状态下点不动
                 m.SetSolid(!m.IsSolid);
                 Changed();
                 RebuildMachines();
@@ -778,7 +792,7 @@ namespace WorkstationStudio
             var tb = new TextBox
             {
                 Text = val ?? "", Height = 22, FontSize = 11, Padding = new Thickness(4, 1, 4, 1),
-                IsReadOnly = !(_edit && !_roomLocked),
+                IsReadOnly = !_edit,
                 Background = PanelUi.B(Color.FromRgb(20, 25, 32)),
                 Foreground = PanelUi.B(PanelUi.Text),
                 BorderBrush = PanelUi.B(Color.FromRgb(48, 56, 68)),
@@ -788,7 +802,7 @@ namespace WorkstationStudio
             UiHelp.SelectAllOnDoubleClick(tb);
             tb.TextChanged += (s, e) =>
             {
-                if (_bind || _rebuild || _roomLocked) return;
+                if (_bind || _rebuild) return;
                 setter(((TextBox)s).Text);
                 Changed();
             };
@@ -800,7 +814,7 @@ namespace WorkstationStudio
 
         private void AddMachine()
         {
-            if (_cell == null || _roomLocked) return;
+            if (_cell == null) return;
             if (_cell.Machines == null) _cell.Machines = new List<MachineInfo>();
             if (_cell.Machines.Count >= 6)
             {

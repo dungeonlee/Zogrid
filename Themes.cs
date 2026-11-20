@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace WorkstationStudio
 {
@@ -161,6 +162,173 @@ namespace WorkstationStudio
         }
     }
 
+    // ===== 焦点归位：子窗口/模态窗关闭后把焦点交还应用内窗口，防止整个程序跑后台 =====
+    internal static class FocusHelp
+    {
+        // 当前活动的浮层（非主窗口），作为模态窗的 Owner，保证 ShowDialog 关闭后焦点回到浮层，
+        // 而不是跳到主窗口再导致浮层失焦、关浮层时整个程序退到后台。
+        public static Window ActiveOwner(Window fallback)
+        {
+            var app = Application.Current;
+            if (app != null)
+                foreach (Window w in app.Windows)
+                    if (w.IsVisible && w.IsActive && !ReferenceEquals(w, app.MainWindow)) return w;
+            return fallback;
+        }
+
+        public static void Restore()
+        {
+            var app = Application.Current;
+            if (app == null) return;
+            app.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    foreach (Window w in app.Windows)
+                        if (w.IsVisible && w.IsActive) return;   // 已有活动窗口，不抢焦点
+                    if (app.MainWindow != null && app.MainWindow.IsVisible) app.MainWindow.Activate();
+                }
+                catch { }
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    // ===== 圆饼色轮：自定取色（HSV 圆盘，点哪儿取哪儿） =====
+    // 角度=色相，半径=饱和度，明度固定偏亮；另配一条明度滑杆。
+    public class ColorWheel : UserControl
+    {
+        public event Action<string> ColorPicked;
+        private string _hex;
+        private TextBlock _hexText;
+        private Border _preview;
+        private Slider _valSlider;
+        private WriteableBitmap _bmp;
+        private const int SIZE = 132;
+
+        public ColorWheel(string current)
+        {
+            _hex = string.IsNullOrEmpty(current) ? "#3FA7D6" : current;
+            var root = new StackPanel { Orientation = Orientation.Horizontal };
+            // 圆盘
+            _bmp = new WriteableBitmap(SIZE, SIZE, 96, 96, PixelFormats.Bgra32, null);
+            RenderWheel(1.0);
+            var img = new Image
+            {
+                Source = _bmp, Width = SIZE, Height = SIZE,
+                Stretch = Stretch.Fill, Cursor = Cursors.Cross
+            };
+            img.MouseLeftButtonDown += (s, e) => PickAt(e.GetPosition(img));
+            img.MouseMove += (s, e) => { if (e.LeftButton == MouseButtonState.Pressed) PickAt(e.GetPosition(img)); };
+
+            var left = new StackPanel();
+            left.Children.Add(img);
+            left.Children.Add(new TextBlock
+            {
+                Text = "圆盘取色 · 外圈更艳 中心更灰", FontSize = 9.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0)
+            });
+            root.Children.Add(left);
+
+            var right = new StackPanel { Margin = new Thickness(10, 0, 0, 0), Width = 116, VerticalAlignment = VerticalAlignment.Center };
+            _preview = new Border
+            {
+                Height = 30, CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(ThemePreset.C(_hex)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(90, 100, 116)), BorderThickness = new Thickness(1)
+            };
+            right.Children.Add(_preview);
+            _hexText = new TextBlock
+            {
+                Text = _hex.ToUpperInvariant(), FontSize = 12, FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)),
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 8)
+            };
+            right.Children.Add(_hexText);
+            right.Children.Add(new TextBlock
+            {
+                Text = "明度", FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+            });
+            _valSlider = new Slider
+            {
+                Minimum = 0.25, Maximum = 1.0, Value = 1.0,
+                SmallChange = 0.05, LargeChange = 0.2, Margin = new Thickness(0, 2, 0, 0)
+            };
+            _valSlider.ValueChanged += (s, e) => { RenderWheel(_valSlider.Value); ApplyHex(); };
+            right.Children.Add(_valSlider);
+            var use = new Button
+            {
+                Content = "用这个色", Height = 26, Margin = new Thickness(0, 8, 0, 0), FontSize = 11.5,
+                Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromRgb(46, 110, 142)),
+                Foreground = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(63, 167, 214)), BorderThickness = new Thickness(1)
+            };
+            use.Click += (s, e) => { if (ColorPicked != null) ColorPicked(_hex); };
+            right.Children.Add(use);
+            root.Children.Add(right);
+
+            this.Content = root;
+        }
+
+        private void RenderWheel(double value)
+        {
+            int w = SIZE, h = SIZE;
+            var px = new byte[w * h * 4];
+            double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, radius = cx - 2;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double dx = x - cx, dy = y - cy;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    int i = (y * w + x) * 4;
+                    if (r > radius) { px[i + 3] = 0; continue; }
+                    double hue = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 360.0) % 360.0;
+                    double sat = Math.Min(1.0, r / radius);
+                    Color c = HsvToRgb(hue, sat, value);
+                    px[i] = c.B; px[i + 1] = c.G; px[i + 2] = c.R; px[i + 3] = 255;
+                }
+            _bmp.WritePixels(new Int32Rect(0, 0, w, h), px, w * 4, 0);
+        }
+
+        private void PickAt(Point p)
+        {
+            double cx = (SIZE - 1) / 2.0, cy = (SIZE - 1) / 2.0, radius = cx - 2;
+            double dx = p.X - cx, dy = p.Y - cy;
+            if (Math.Sqrt(dx * dx + dy * dy) > radius) return;
+            double hue = (Math.Atan2(dy, dx) * 180.0 / Math.PI + 360.0) % 360.0;
+            double sat = Math.Min(1.0, Math.Sqrt(dx * dx + dy * dy) / radius);
+            Color c = HsvToRgb(hue, sat, _valSlider.Value);
+            _hex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+            ApplyHex();
+        }
+
+        private void ApplyHex()
+        {
+            _hexText.Text = _hex.ToUpperInvariant();
+            _preview.Background = new SolidColorBrush(ThemePreset.C(_hex));
+        }
+
+        public static Color HsvToRgb(double h, double s, double v)
+        {
+            h = ((h % 360) + 360) % 360 / 60.0;
+            int sector = (int)Math.Floor(h) % 6;
+            double f = h - Math.Floor(h);
+            double p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+            double r, g, b;
+            switch (sector)
+            {
+                case 0: r = v; g = t; b = p; break;
+                case 1: r = q; g = v; b = p; break;
+                case 2: r = p; g = v; b = t; break;
+                case 3: r = p; g = q; b = v; break;
+                case 4: r = t; g = p; b = v; break;
+                default: r = v; g = p; b = q; break;
+            }
+            return Color.FromRgb((byte)Math.Round(r * 255), (byte)Math.Round(g * 255), (byte)Math.Round(b * 255));
+        }
+    }
+
     // ===== 配色选择窗 =====
     public class ThemeWindow : Window
     {
@@ -196,7 +364,7 @@ namespace WorkstationStudio
                 Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)), Cursor = Cursors.Hand,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            close.Click += (s, e) => this.Close();
+            close.Click += (s, e) => { this.DialogResult = false; this.Close(); };
             DockPanel.SetDock(close, Dock.Right);
             head.Children.Add(close);
             sp.Children.Add(head);
@@ -216,7 +384,7 @@ namespace WorkstationStudio
 
             wrap.Child = sp;
             this.Content = wrap;
-            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) this.Close(); };
+            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { this.DialogResult = false; this.Close(); } };
         }
 
         private Border MakeCard(ThemePreset t, bool isCurrent)
@@ -290,8 +458,10 @@ namespace WorkstationStudio
         public static ThemePreset Pick(Window owner, string currentKey)
         {
             var w = new ThemeWindow(currentKey);
-            if (owner != null && owner.IsVisible) w.Owner = owner;
+            Window host = FocusHelp.ActiveOwner(owner);
+            if (host != null && host.IsVisible) w.Owner = host;
             w.ShowDialog();
+            FocusHelp.Restore();
             return w.Selected;
         }
     }
@@ -362,6 +532,16 @@ namespace WorkstationStudio
                 sp.Children.Add(row);
             }
 
+            // 并列圆饼色轮：自定取色
+            sp.Children.Add(new TextBlock
+            {
+                Text = "或自定颜色", FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
+                Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+            });
+            var wheel = new ColorWheel(current);
+            wheel.ColorPicked += hex => { Result = hex; this.DialogResult = true; this.Close(); };
+            sp.Children.Add(wheel);
+
             var cancel = new Button
             {
                 Content = "取消", Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
@@ -371,19 +551,21 @@ namespace WorkstationStudio
                 BorderBrush = new SolidColorBrush(Color.FromRgb(60, 68, 82)), BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            cancel.Click += (s, e) => this.Close();
+            cancel.Click += (s, e) => { this.DialogResult = false; this.Close(); };
             sp.Children.Add(cancel);
 
             wrap.Child = sp;
             this.Content = wrap;
-            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) this.Close(); };
+            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { this.DialogResult = false; this.Close(); } };
         }
 
         public static string Pick(Window owner, string current)
         {
             var w = new ColorPickWindow(current);
-            if (owner != null && owner.IsVisible) w.Owner = owner;
+            Window host = FocusHelp.ActiveOwner(owner);
+            if (host != null && host.IsVisible) w.Owner = host;
             w.ShowDialog();
+            FocusHelp.Restore();
             return w.Result;
         }
     }
@@ -459,6 +641,16 @@ namespace WorkstationStudio
                 sp.Children.Add(row);
             }
 
+            // 并列圆饼色轮：自定取色
+            sp.Children.Add(new TextBlock
+            {
+                Text = "或自定颜色", FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
+                Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+            });
+            var wheel = new ColorWheel(current);
+            wheel.ColorPicked += hex => { Result = hex; this.DialogResult = true; this.Close(); };
+            sp.Children.Add(wheel);
+
             var cancel = new Button
             {
                 Content = "取消", Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
@@ -468,19 +660,21 @@ namespace WorkstationStudio
                 BorderBrush = new SolidColorBrush(Color.FromRgb(60, 68, 82)), BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            cancel.Click += (s, e) => this.Close();
+            cancel.Click += (s, e) => { this.DialogResult = false; this.Close(); };
             sp.Children.Add(cancel);
 
             wrap.Child = sp;
             this.Content = wrap;
-            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) this.Close(); };
+            this.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) { this.DialogResult = false; this.Close(); } };
         }
 
         public static string Pick(Window owner, string model, string current)
         {
             var w = new ModelColorWindow(model, current);
-            if (owner != null && owner.IsVisible) w.Owner = owner;
+            Window host = FocusHelp.ActiveOwner(owner);
+            if (host != null && host.IsVisible) w.Owner = host;
             w.ShowDialog();
+            FocusHelp.Restore();
             return w.Result;
         }
     }

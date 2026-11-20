@@ -72,8 +72,10 @@ namespace WorkstationStudio
         // 机型颜色：唯一来源是底部机器统计面板
         private Dictionary<string, string> _modelColors =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // 点了「空闲」数字后要高亮的机型
+        // 点了「空闲」数字后要高亮的机型（只亮空工位）
         private string _idleModel;
+        // 点了机器名后要高亮的机型（亮所有含该型号的工位，和搜索一样）
+        private string _hlModel;
 
         // 搜索
         private List<KeyValuePair<BlockInstance, WorkCellData>> _hits =
@@ -101,6 +103,7 @@ namespace WorkstationStudio
         public MainWindow()
         {
             InitializeComponent();
+            this.Title = AppInfo.FullName;
             try { InitCore(); }
             catch (Exception ex)
             {
@@ -266,7 +269,6 @@ namespace WorkstationStudio
         {
             if (_room == null) return;
             if (btnTheme != null) btnTheme.ToolTip = "当前配色：" + ThemePreset.Current.Name + "（点开换 6 套之一）";
-            if (lockBadge != null) lockBadge.Visibility = _room.Locked ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // 任何房间级变化后，两个浮层都跟着刷新
@@ -326,6 +328,21 @@ namespace WorkstationStudio
             Status("格线色 → " + hex);
         }
 
+        // 打印当前房间的地板布局（黑白线稿，系统打印机）
+        internal void PrintRoomLayout()
+        {
+            if (_room == null) return;
+            try
+            {
+                RoomPrinter.Print(this, _room);
+                Status("已发送到打印机：房间「" + _room.Name + "」布局图");
+            }
+            finally
+            {
+                FocusHelp.Restore();   // 打完别让程序掉到别的窗口后面
+            }
+        }
+
         private void Status(string s) { statusText.Text = s; }
 
         private void RefreshRoomCombo()
@@ -358,7 +375,7 @@ namespace WorkstationStudio
             UpdateSwatches();
             RefreshPanels();
             RedrawCanvas();
-            Status(locked ? "房间已锁定：工位、文字、颜色都不能改" : "房间已解锁，可以编辑了");
+            Status(locked ? "房间已锁定：大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常" : "房间已解锁，可以编辑了");
         }
 
         private void BtnNewRoom_Click(object sender, RoutedEventArgs e) { NewRoom(false); }
@@ -721,6 +738,14 @@ namespace WorkstationStudio
 
         private void BtnCellPane_Click(object sender, RoutedEventArgs e) { ShowCellPanel(); }
 
+        // F1/F3 本来就是 ToggleButton，自带按下态；F2/F4 改成 ToggleButton 后
+        // 由面板的真实开合来点亮，别让按钮自己翻状态（× 关掉、互斥关掉都要跟着灭）
+        private void SyncPanelButtons()
+        {
+            if (btnRoomPane != null) btnRoomPane.IsChecked = _roomPanel != null && _roomPanel.IsVisible;
+            if (btnCellPane != null) btnCellPane.IsChecked = _cellPanel != null && _cellPanel.IsVisible;
+        }
+
         // 房间属性(F2) 和 工位详情(F4) 互斥：同一时刻只开一个；
         // 再按同一个键 = 关掉它；开一个之前先关掉另一个。
         private void ShowRoomPanel()
@@ -730,6 +755,7 @@ namespace WorkstationStudio
             {
                 _roomPanel.Close();
                 _roomPanel = null;
+                SyncPanelButtons();
                 return;
             }
             // 先关掉另一个面板，避免两个同时开卡住
@@ -742,13 +768,14 @@ namespace WorkstationStudio
             {
                 _roomPanel = new RoomPanelWindow(this);
                 _roomPanel.Owner = this;
-                _roomPanel.Closed += (s, e) => _roomPanel = null;
+                _roomPanel.Closed += (s, e) => { _roomPanel = null; SyncPanelButtons(); };
                 _roomPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 380);
                 _roomPanel.Top = Math.Max(20, this.Top + 100);
             }
             _roomPanel.Refresh();
             _roomPanel.Show();
             _roomPanel.Activate();
+            SyncPanelButtons();
         }
 
         private void ShowCellPanel()
@@ -758,6 +785,7 @@ namespace WorkstationStudio
             {
                 _cellPanel.Close();
                 _cellPanel = null;
+                SyncPanelButtons();
                 return;
             }
             // 先关掉另一个面板
@@ -770,13 +798,14 @@ namespace WorkstationStudio
             {
                 _cellPanel = new CellPanelWindow(this);
                 _cellPanel.Owner = this;
-                _cellPanel.Closed += (s, e) => _cellPanel = null;
+                _cellPanel.Closed += (s, e) => { _cellPanel = null; SyncPanelButtons(); };
                 _cellPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 400);
                 _cellPanel.Top = Math.Max(20, this.Top + 100);
             }
             _cellPanel.Bind(_selBlock, _selCell, RoomLocked);
             _cellPanel.Show();
             _cellPanel.Activate();
+            SyncPanelButtons();
         }
 
         // ================= 机型颜色（只在机器统计面板里设定） =================
@@ -886,12 +915,14 @@ namespace WorkstationStudio
                 CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Color.FromRgb(35, 42, 52)),
                 BorderBrush = new SolidColorBrush(
-                    string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase)
+                    (string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(_hlModel, model, StringComparison.OrdinalIgnoreCase))
                         ? Color.FromRgb(255, 20, 147) : Color.FromRgb(58, 68, 82)),
                 BorderThickness = new Thickness(1)
             };
             var sp = new StackPanel();
 
+            bool nameHl = string.Equals(_hlModel, model, StringComparison.OrdinalIgnoreCase);
             var head = new StackPanel { Orientation = Orientation.Horizontal };
             string hex = ModelColorHex(model);
             var swatch = new Border
@@ -904,13 +935,18 @@ namespace WorkstationStudio
             };
             swatch.MouseLeftButtonDown += (s, e) => { e.Handled = true; PickModelColor(model); };
             head.Children.Add(swatch);
-            head.Children.Add(new TextBlock
+            var nameTb = new TextBlock
             {
                 Text = model, FontSize = 11.5, FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)),
+                Foreground = new SolidColorBrush(nameHl
+                    ? Color.FromRgb(255, 45, 155) : Color.FromRgb(230, 235, 242)),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center, ToolTip = model
-            });
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "点一下高亮这个机型的所有工位（再点取消）"
+            };
+            nameTb.MouseLeftButtonDown += (s, e) => { e.Handled = true; ToggleModelHighlight(model); };
+            head.Children.Add(nameTb);
             sp.Children.Add(head);
 
             var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
@@ -942,16 +978,59 @@ namespace WorkstationStudio
 
         private void ToggleIdleModel(string model)
         {
-            _idleModel = string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase) ? null : model;
+            if (string.Equals(_idleModel, model, StringComparison.OrdinalIgnoreCase))
+            {
+                _idleModel = null;
+            }
+            else
+            {
+                // 三种高亮互斥：点亮"空闲"就把搜索和机型高亮一起清掉
+                _idleModel = model;
+                _hlModel = null;
+                ClearSearchHighlight();
+            }
+            RefreshModelStats();
             RedrawCanvas();
             Status(_idleModel == null ? "已取消空闲高亮" : "高亮「" + _idleModel + "」的空闲工位（再点一次取消）");
         }
 
-        // 格子闪耀颜色：搜索命中 = 亮粉；空闲机型 = 深一号的粉
+        // 点机器名：高亮所有含该型号的工位（有人/无人都亮），和搜索一个道理
+        private void ToggleModelHighlight(string model)
+        {
+            if (string.Equals(_hlModel, model, StringComparison.OrdinalIgnoreCase))
+            {
+                _hlModel = null;
+            }
+            else
+            {
+                _hlModel = model;
+                _idleModel = null;
+                ClearSearchHighlight();
+            }
+            RefreshModelStats();
+            RedrawCanvas();
+            Status(_hlModel == null ? "已取消机型高亮" : "高亮「" + _hlModel + "」的所有工位（再点一次取消）");
+        }
+
+        // 只清搜索那一路高亮（不打状态栏、不重画，交给调用方统一收尾）
+        private void ClearSearchHighlight()
+        {
+            if (txtSearch != null && !string.IsNullOrEmpty(txtSearch.Text)) txtSearch.Text = "";
+            if (searchPopup != null) searchPopup.IsOpen = false;
+            if (searchResultsHost != null) searchResultsHost.Children.Clear();
+            _hits.Clear();
+            _hitIdx = -1;
+            _hitQuery = "";
+            _flashSet.Clear();
+        }
+
+        // 格子闪耀颜色：搜索命中 / 点机器名 = 亮粉；点空闲机型 = 深一号的粉
         internal Color? FlashColorFor(WorkCellData cell)
         {
             if (cell == null) return null;
             if (_flashSet.Contains(cell)) return Color.FromRgb(0xFF, 0x2D, 0x9B);
+            if (!string.IsNullOrEmpty(_hlModel) && ComputerUtil.HasModel(cell.Computer, _hlModel))
+                return Color.FromRgb(0xFF, 0x2D, 0x9B);
             if (!string.IsNullOrEmpty(_idleModel) && string.IsNullOrEmpty((cell.Name ?? "").Trim())
                 && ComputerUtil.HasModel(cell.Computer, _idleModel))
                 return Color.FromRgb(0xFF, 0x14, 0x93);
@@ -1003,6 +1082,9 @@ namespace WorkstationStudio
                 _hitQuery = q;
                 _hitIdx = -1;
                 RebuildHits(q);
+                // 三种高亮互斥：搜索一出，机型/空闲高亮自动灭
+                _hlModel = null;
+                _idleModel = null;
                 _flashSet.Clear();
                 foreach (var h in _hits) _flashSet.Add(h.Value);
                 RedrawCanvas();
@@ -1644,10 +1726,10 @@ namespace WorkstationStudio
         }
 
         // ---------- Ctrl 拖动单元格：两个格子的内容互换 ----------
-        // 领导位拖到小格子、小格子拖到领导位都可以；工位块锁不锁都能拖
+        // 领导位拖到小格子、小格子拖到领导位都可以；工位块锁不锁都能拖。
+        // 这是交换「内容」，不是挪动工位块位置，房间锁定时也允许。
         internal void BeginCellDrag(UIElement src, BlockInstance b, WorkCellData c)
         {
-            if (RoomLocked) { Status("房间已锁定，格子内容不能互换（F2 里解锁）"); return; }
             if (b == null || c == null || src == null) return;
             var payload = new CellDragPayload { Block = b, Cell = c };
             Cursor old = Cursor;
@@ -1705,15 +1787,10 @@ namespace WorkstationStudio
 
         internal void DeleteSelectedBlockFromPanel() { DeleteSelectedBlock(); }
 
-        // 双击工位：就地编辑（房间锁定时只提示，不给改）
+        // 双击工位：就地编辑。房间锁定只锁布局，工位内容随时可编辑。
         internal void OpenCellEditor(BlockInstance b, WorkCellData c)
         {
             SelectCell(b, c);
-            if (RoomLocked)
-            {
-                Status("房间已锁定，内容不能改（F2 里解锁）");
-                return;
-            }
             if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } _cellEditor = null; }
             Point sp;
             try { sp = ToDip(PointToScreen(Mouse.GetPosition(this))); }
@@ -1974,30 +2051,43 @@ namespace WorkstationStudio
                         bool fuzzy = !exact;
                         matched++;
                         if (fuzzy) fuzzyMatched++;
-                        // 备注里写了"笔记本"的机器排到末尾：工位外面只显示固定机的型号，
-                        // 笔记本机器留在详情列表里垫底，不往格子的型号文字里写。
-                        Func<MachineInfo, bool> isLaptop = m =>
-                            m != null && (m.Note ?? "").IndexOf("笔记本", StringComparison.Ordinal) >= 0;
-                        // OrderBy 是稳定排序，同类机器之间保持表格原顺序
-                        var ordered = ms.OrderBy(m => isLaptop(m) ? 1 : 0).ToList();
+                        // 机器分三级：0 固定机正常显示；1 笔记本；2 新档案机/华为PAD/VTM机/电视。
+                        // 级别越大越往后排，且级别 1、2 不往格子外面的型号文字里写。
+                        // 判断同时看备注和型号，避免备注列识别错位时漏判。
+                        string[] lowKeys = { "档案机", "华为pad", "vtm", "电视" };
+                        Func<MachineInfo, int> rankOf = m =>
+                        {
+                            if (m == null) return 0;
+                            string s = (m.Note ?? "") + " " + (m.Model ?? "");
+                            foreach (var k in lowKeys)
+                                if (s.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return 2;
+                            if (s.IndexOf("笔记本", StringComparison.Ordinal) >= 0) return 1;
+                            return 0;
+                        };
+                        // OrderBy 是稳定排序，同级之间保持表格原顺序
+                        var ordered = ms.OrderBy(rankOf).ToList();
                         // 一个人名下最多认 4 台主机，多的不要
                         var take = new List<MachineInfo>();
                         for (int i = 0; i < ordered.Count && take.Count < ComputerUtil.MaxModels; i++) take.Add(ordered[i]);
                         cell.Machines = take;
                         // 一人两机 → “3010 3060”，中间一个空格，不再带 / 号。
                         // 两台同型号就显示两遍（如 "3080 3080"）——它们是两台机器，型号相同而已，不去重。
-                        // 先只用非笔记本机器；万一这个人全是笔记本，才退而用笔记本填，避免格子空着。
+                        // 外面只用固定机；万一这个人一台固定机都没有，才退而用笔记本填，避免格子空着。
+                        // 级别 2（新档案机/华为PAD/VTM机/电视）永远不在外面显示。
                         var models = new List<string>();
                         foreach (var mi in take)
                         {
-                            if (isLaptop(mi)) continue;
+                            if (rankOf(mi) != 0) continue;
                             foreach (var md in ComputerUtil.Models(mi.Model))
                                 if (models.Count < ComputerUtil.MaxModels) models.Add(md);
                         }
                         if (models.Count == 0)
                             foreach (var mi in take)
+                            {
+                                if (rankOf(mi) != 1) continue;
                                 foreach (var md in ComputerUtil.Models(mi.Model))
                                     if (models.Count < ComputerUtil.MaxModels) models.Add(md);
+                            }
                         if (models.Count > 0) { cell.Computer = string.Join(" ", models.ToArray()); filled++; }
                         var emp = take.FirstOrDefault(m => !string.IsNullOrEmpty(m.EmployeeId));
                         if (emp != null && string.IsNullOrEmpty(cell.EmployeeId)) cell.EmployeeId = emp.EmployeeId;
