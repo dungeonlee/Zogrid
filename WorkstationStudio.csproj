@@ -4,7 +4,7 @@
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>工位管理系统</AssemblyName>
+    <AssemblyName>卓格</AssemblyName>
     <RootNamespace>WorkstationStudio</RootNamespace>
     <TargetFrameworkVersion>v4.0</TargetFrameworkVersion>
     <PlatformTarget>x64</PlatformTarget>
@@ -42,6 +42,7 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="AssemblyInfo.cs"/>
+    <Compile Include="About.cs"/>
     <Compile Include="Models.cs"/>
     <Compile Include="Themes.cs"/>
     <Compile Include="Storage.cs"/>

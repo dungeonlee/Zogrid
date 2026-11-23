@@ -20,12 +20,12 @@ def main():
     if err.strip():
         print('STDERR:', err[-1500:])
     print('RC', r.returncode)
-    exe = os.path.join(OUTDIR, '工位管理系统.exe')
+    exe = os.path.join(OUTDIR, '卓格.exe')
     if r.returncode == 0 and os.path.exists(exe):
         # 交付目录
         deliver = os.path.join(HERE, '交付')
         os.makedirs(deliver, exist_ok=True)
-        dst = os.path.join(deliver, '工位管理系统.exe')
+        dst = os.path.join(deliver, '卓格.exe')
         print('EXE:', exe, os.path.getsize(exe), 'bytes')
         try:
             shutil.copy2(exe, dst)

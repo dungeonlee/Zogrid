@@ -46,6 +46,8 @@ namespace WorkstationStudio
         private Dictionary<string, List<MachineInfo>> _machines;
         private Dictionary<string, BlockVisual> _visuals = new Dictionary<string, BlockVisual>();
         private string _curSavePath = "";
+        // 启动时是否读到了已有的房间配置：读不到才自动展开工位库 + 房间属性并提示新建
+        private bool _hasExistingConfig;
         private bool _suppress;
         private bool _libRefreshing;
 
@@ -135,7 +137,7 @@ namespace WorkstationStudio
             RefreshRoomCombo();
             RefreshLibrary();
             SelectTemplate(_app.Library.Count > 0 ? _app.Library[0] : null);
-            LoadOrNew();
+            _hasExistingConfig = LoadOrNew();
             RebuildModelColors();
             RedrawCanvas();
             UpdateSavePathText();
@@ -170,6 +172,20 @@ namespace WorkstationStudio
                 var fit = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
                 fit.Tick += (s2, e2) => { fit.Stop(); RequestFit(); };
                 fit.Start();
+
+                // 启动时一个已存在的房间配置都没读到：自动摊开工位库 + 房间属性，
+                // 并让「新建房间」按钮呼吸闪光，告诉第一次用的人从哪儿开始
+                if (!_hasExistingConfig)
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        ApplyLibPane(true);
+                        ShowRoomPanel();
+                        if (_roomPanel != null) _roomPanel.PulseNewRoom();
+                        RequestFit();
+                        Status("没找到已有配置，已新建「" + (_room != null ? _room.Name : "房间") + "」。填好房间名后按「新建房间」，或直接从左侧工位库拖工位进来");
+                    }), DispatcherPriority.ApplicationIdle);
+                }
             };
             this.Closed += (s, e) => { if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } } };
         }
@@ -201,10 +217,40 @@ namespace WorkstationStudio
             return "房间" + (max + 1);
         }
 
-        private void NewRoom(bool silent)
+        // 新建时用户自己填了名字：和已有房间重名就往后加（2）（3）……
+        private string UniqueRoomName(string want)
+        {
+            string name = want;
+            int n = 2;
+            while (RoomNameExists(name, null))
+            {
+                name = want + "（" + n + "）";
+                n++;
+            }
+            return name;
+        }
+
+        private bool RoomNameExists(string name, RoomData except)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string t = name.Trim();
+            foreach (var r in _app.Rooms)
+            {
+                if (r == null || ReferenceEquals(r, except)) continue;
+                if (string.Equals((r.Name ?? "").Trim(), t, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private void NewRoom(bool silent) { NewRoom(silent, null); }
+
+        // name 为空：按「房间N」自动编号；填了名字就用它（重名自动加后缀）
+        private void NewRoom(bool silent, string name)
         {
             ClearPendingRoomSettings();
-            _room = new RoomData { Name = NextRoomName(), Cols = 16, Rows = 12 };
+            string nm = (name ?? "").Trim();
+            nm = nm.Length == 0 ? NextRoomName() : UniqueRoomName(nm);
+            _room = new RoomData { Name = nm, Cols = 16, Rows = 12 };
             var th = ThemePreset.Current;
             _room.ThemeKey = th.Key;
             _room.FloorColor = th.Floor;
@@ -222,9 +268,10 @@ namespace WorkstationStudio
             }
         }
 
-        private void LoadOrNew()
+        // 返回 true 表示确实读到了已有房间配置（用来决定启动时要不要自动摊开两个面板）
+        private bool LoadOrNew()
         {
-            if (!System.IO.File.Exists(_curSavePath)) return;
+            if (!System.IO.File.Exists(_curSavePath)) return false;
             try
             {
                 _app = Storage.Load(_curSavePath);
@@ -238,11 +285,13 @@ namespace WorkstationStudio
                 RefreshLibrary();
                 RedrawCanvas();
                 Status("已读取上次存档");
+                return true;
             }
             catch (Exception ex)
             {
                 App.Log("LOAD EX: " + ex);
                 Status("上次存档读取失败（已新建房间）: " + ex.Message);
+                return false;
             }
         }
 
@@ -366,6 +415,29 @@ namespace WorkstationStudio
         }
 
         internal void NewRoomFromPanel() { NewRoom(false); }
+        internal void NewRoomFromPanel(string name) { NewRoom(false, name); }
+
+        // 房间改名：房间解锁后随时可改；空名/和别的房间重名就拒绝并返回 false
+        internal bool RenameCurrentRoom(string newName)
+        {
+            if (_room == null) return false;
+            if (RoomLocked) return false;
+            string want = (newName ?? "").Trim();
+            if (want.Length == 0) { Status("房间名不能为空"); return false; }
+            if (want == (_room.Name ?? "").Trim()) return true;
+            if (RoomNameExists(want, _room))
+            {
+                Status("已经有叫「" + want + "」的房间了，换个名字");
+                return false;
+            }
+            string old = _room.Name;
+            _room.Name = want;
+            RefreshRoomCombo();
+            RefreshPanels();
+            RedrawCanvas();
+            Status("房间「" + old + "」已改名为「" + want + "」");
+            return true;
+        }
         internal void DeleteCurrentRoom() { DoDeleteRoom(); }
 
         internal void SetRoomLock(bool locked)
@@ -626,6 +698,16 @@ namespace WorkstationStudio
         private void BtnZoomOut_Click(object sender, RoutedEventArgs e) { ApplyZoom(_zoom / 1.2, new Point(canvasScroll.ActualWidth / 2, canvasScroll.ActualHeight / 2)); }
         private void BtnZoomReset_Click(object sender, RoutedEventArgs e) { ApplyZoom(1.0, new Point(canvasScroll.ActualWidth / 2, canvasScroll.ActualHeight / 2)); }
         private void BtnCenter_Click(object sender, RoutedEventArgs e) { FitView(); }
+
+        private void BtnAbout_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var w = new AboutWindow(FocusHelp.ActiveOwner(this));
+                w.ShowDialog();
+            }
+            catch (Exception ex) { App.Log("ABOUT EX: " + ex); }
+        }
 
         private void CenterView()
         {
@@ -1889,12 +1971,27 @@ namespace WorkstationStudio
         }
 
         // ---------- 存档 ----------
-        // 两段式：第一下只把按钮变成醒目的确认态，第二下才真正覆盖存档文件。
+        // 入口按钮「存档 ▾」：平时点开下拉菜单；进入确认态后再点一次 = 真正覆盖保存（两段式不变）。
         private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
-            if (!_saveArmed) { ArmSave(); return; }
-            DisarmSave();
-            DoSave();
+            if (_saveArmed) { DisarmSave(); DoSave(); return; }
+            popData.IsOpen = false;
+            menuSaveItem.Content = "保存当前存档（覆盖）";
+            popSave.IsOpen = !popSave.IsOpen;
+        }
+
+        private void MenuSave_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate
+            {
+                if (_saveArmed) { DisarmSave(); DoSave(); }
+                else ArmSave();
+            });
+        }
+
+        private void MenuLoad_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { BtnLoad_Click(null, null); });
         }
 
         private void ArmSave()
@@ -1907,6 +2004,7 @@ namespace WorkstationStudio
             btnSave.Foreground = Brushes.White;
             btnSave.FontWeight = FontWeights.Bold;
             btnSave.ToolTip = "再按一次就覆盖写入 " + _curSavePath;
+            menuSaveItem.Content = "确认覆盖当前存档";
             Status("注意：存档会覆盖 " + _curSavePath + "，再按一次才真正保存（6 秒内有效）");
             _saveArmTimer.Stop();
             _saveArmTimer.Start();
@@ -1916,13 +2014,14 @@ namespace WorkstationStudio
         {
             _saveArmed = false;
             _saveArmTimer.Stop();
-            btnSave.Content = "保存存档";
+            btnSave.Content = "存档 ▾";
             btnSave.ClearValue(Button.BackgroundProperty);
             btnSave.ClearValue(Button.BorderBrushProperty);
             btnSave.ClearValue(Button.BorderThicknessProperty);
             btnSave.ClearValue(Button.ForegroundProperty);
             btnSave.ClearValue(Button.FontWeightProperty);
-            btnSave.ToolTip = "保存存档（会覆盖当前存档文件，需连按两次确认）";
+            btnSave.ToolTip = "保存存档（覆盖，需确认）/ 读取存档";
+            menuSaveItem.Content = "保存当前存档（覆盖）";
         }
 
         private void DoSave()
@@ -1988,6 +2087,63 @@ namespace WorkstationStudio
         }
 
         // ---------- 导入 / 同步 ----------
+        // ---------- 数据菜单：模板 / 导入 / 同步 ----------
+        private void BtnData_Click(object sender, RoutedEventArgs e)
+        {
+            popSave.IsOpen = false;
+            popData.IsOpen = !popData.IsOpen;
+        }
+
+        // 先收起下拉，再弹出对话框/提示，避免下拉浮层跟着抢焦点
+        private void RunAfterMenuClose(Action act)
+        {
+            popData.IsOpen = false;
+            popSave.IsOpen = false;
+            Dispatcher.BeginInvoke(new Action(act), DispatcherPriority.Background);
+        }
+
+        private void MenuTemplate_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(SaveDataTemplate);
+        }
+
+        private void MenuImport_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { BtnImport_Click(null, null); });
+        }
+
+        private void MenuSync_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { BtnSync_Click(null, null); });
+        }
+
+        private void SaveDataTemplate()
+        {
+            string initDir = System.IO.Path.GetDirectoryName(_curSavePath);
+            if (string.IsNullOrEmpty(initDir) || !System.IO.Directory.Exists(initDir))
+                initDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel 模板 (*.xlsx)|*.xlsx",
+                Title = "保存空白数据模板",
+                FileName = "卓格数据模板.xlsx",
+                InitialDirectory = initDir
+            };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                Storage.WriteTemplate(dlg.FileName);
+                Status("模板已生成: " + dlg.FileName);
+                var ask = MessageBox.Show(
+                    "空白模板已保存：\n" + dlg.FileName +
+                    "\n\n填好「姓名」以及工号 / 内外网 / MAC / IP / 备注（型号）后，回到程序：\n" +
+                    "数据 ▾ → 导入表格 →（点同步到工位）\n\n现在打开这个模板吗？",
+                    "模板已生成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                if (ask == MessageBoxResult.Yes) System.Diagnostics.Process.Start(dlg.FileName);
+            }
+            catch (Exception ex) { MessageBox.Show("模板生成失败: " + ex.Message, "错误"); }
+        }
+
         private void BtnImport_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog
@@ -2000,8 +2156,17 @@ namespace WorkstationStudio
             try
             {
                 _machines = Storage.ReadMachines(dlg.FileName);
-                Status("已读取 " + _machines.Count + " 人，点「同步数据」填入工位");
-                MessageBox.Show("读取到 " + _machines.Count + " 人。\n再点「同步数据」，会按人名自动填入型号 / IP / MAC / 工号。", "导入成功");
+                int rows = 0;
+                foreach (var kv in _machines) rows += kv.Value.Count;
+                if (rows == 0)
+                {
+                    Status("表格里没读到数据");
+                    MessageBox.Show("没读到数据。\n\n请确认：\n1) 第一行是表头，其中一列叫「姓名」\n2) 姓名下面确实填了内容\n\n可以先用「数据 ▾ → 下载空白模板」照着填。",
+                        "没有数据", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                Status("已读取 " + rows + " 条机器记录（" + _machines.Count + " 人），点「同步到工位」填入房间");
+                MessageBox.Show("读取到 " + _machines.Count + " 人、共 " + rows + " 条机器记录。\n再点「同步到工位」，会按人名自动填入型号 / IP / MAC / 工号。", "导入成功");
             }
             catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); }
         }

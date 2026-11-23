@@ -7,9 +7,13 @@ namespace WorkstationStudio
     // 版本号唯一出处：改这里即可，窗口标题与 exe 属性同步（AssemblyInfo.cs 里的版本号也要一起改）
     internal static class AppInfo
     {
-        public const string Name = "工位管理系统";
-        public const string Version = "1.1";
+        public const string Name = "卓格";
+        public const string EnName = "Zogrid";
+        public const string Version = "1.2";
         public const string FullName = Name + " " + Version;
+        public const string Tagline = "工位 · 机房 · 座位布局管理";
+        public const string Author = "Michael";
+        public const string CopyrightYear = "2026";
     }
 
     // 一台机器（表格里一个人可能有内网/外网两条记录）

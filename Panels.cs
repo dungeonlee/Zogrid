@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
 namespace WorkstationStudio
@@ -173,6 +174,10 @@ namespace WorkstationStudio
         private ComboBox _rooms;
         private ToggleButton _lock;
         private TextBox _cols, _rows;
+        private TextBox _name;          // 当前房间名（解锁后可改）
+        private TextBox _newName;       // 新建房间时用的名字（留空自动编号）
+        private Button _addRoomBtn;     // 新建房间，空配置首次启动时呼吸闪光
+        private DispatcherTimer _pulse;
         private Border _floorSw, _gridSw;
         private TextBlock _floorTx, _gridTx;
         private TextBlock _hint;
@@ -209,9 +214,32 @@ namespace WorkstationStudio
             row.Children.Add(_rooms);
             body.Children.Add(row);
 
+            // 房间改名：解锁后可直接改，回车或点别处生效；锁定状态只能看
+            body.Children.Add(PanelUi.Label("房间名（解锁后可改，回车生效）", 8));
+            _name = PanelUi.Box("");
+            _name.Margin = new Thickness(0, 0, 0, 10);
+            _name.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter) { ApplyRename(); e.Handled = true; }
+            };
+            _name.LostFocus += (s, e) => ApplyRename();
+            body.Children.Add(_name);
+
+            // 新建房间：名字在这里先填，留空则自动按「房间N」编号
+            body.Children.Add(PanelUi.Label("新建房间名（留空自动编号）"));
+            _newName = PanelUi.Box("");
+            _newName.Margin = new Thickness(0, 0, 0, 8);
+            _newName.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter) { DoCreateRoom(); e.Handled = true; }
+            };
+            body.Children.Add(_newName);
+
             var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
             var add = SmallBtn("新建房间", false);
-            add.Click += (s, e) => { _main.NewRoomFromPanel(); Refresh(); };
+            _addRoomBtn = add;
+            add.ToolTip = "按上面的名字新建房间（留空自动编号）";
+            add.Click += (s, e) => DoCreateRoom();
             var del = SmallBtn("删除房间", true);
             del.Click += (s, e) => { _main.DeleteCurrentRoom(); Refresh(); };
             _delRoomBtn = del;
@@ -268,6 +296,7 @@ namespace WorkstationStudio
             printBtn.Click += (s, e) => _main.PrintRoomLayout();
             body.Children.Add(printBtn);
 
+            this.Closed += (s, e) => StopPulse();
             this.Loaded += (s, e) => Refresh();
         }
 
@@ -292,8 +321,7 @@ namespace WorkstationStudio
             catch { return null; }
         }
 
-        private static Border Swatch(out TextBlock tx)
-        {
+        private static Border Swatch(out TextBlock tx)        {
             var b = new Border
             {
                 Width = 22, Height = 14, CornerRadius = new CornerRadius(3),
@@ -322,6 +350,75 @@ namespace WorkstationStudio
             return b;
         }
 
+        // 回车/失焦时把输入框里的名字落到当前房间；改不成（空名/重名/锁定）就还原
+        private void ApplyRename()
+        {
+            if (_init || _main == null || _name == null) return;
+            var room = _main.CurrentRoomData;
+            if (room == null) return;
+            string want = (_name.Text ?? "").Trim();
+            if (want == (room.Name ?? "").Trim()) return;
+            if (!_main.RenameCurrentRoom(want)) _name.Text = room.Name ?? "";
+        }
+
+        private void DoCreateRoom()
+        {
+            if (_main == null) return;
+            StopPulse();
+            string nm = _newName != null ? _newName.Text : null;
+            if (_newName != null) _newName.Text = "";
+            _main.NewRoomFromPanel(nm);
+            Refresh();
+        }
+
+        // ===== 空配置首次启动：新建房间按钮呼吸闪光（和搜索命中同一支粉）=====
+        internal void PulseNewRoom()
+        {
+            if (_addRoomBtn == null) return;
+            StopPulse();
+            var glow = new DropShadowEffect
+            {
+                Color = Color.FromRgb(0xFF, 0x2D, 0x9B), ShadowDepth = 0,
+                BlurRadius = 10, Opacity = 0.6, RenderingBias = RenderingBias.Performance
+            };
+            _addRoomBtn.Effect = glow;
+            var t0 = DateTime.Now;
+            _pulse = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+            _pulse.Tick += (s, e) =>
+            {
+                if (_addRoomBtn == null) { StopPulse(); return; }
+                double k = 0.5 + 0.5 * Math.Sin((DateTime.Now - t0).TotalSeconds * Math.PI * 2 / 1.3);
+                _addRoomBtn.Background = PanelUi.B(Mix(Color.FromRgb(0x46, 0x10, 0x30), Color.FromRgb(0xFF, 0x2D, 0x9B), 0.18 + 0.55 * k));
+                _addRoomBtn.Foreground = PanelUi.B(Mix(Color.FromRgb(0xFF, 0xE4, 0xF2), Colors.White, k));
+                _addRoomBtn.BorderBrush = PanelUi.B(Mix(Color.FromRgb(0x7A, 0x1F, 0x52), Color.FromRgb(0xFF, 0x5F, 0xB5), k));
+                _addRoomBtn.BorderThickness = new Thickness(1.2 + 0.6 * k);
+                glow.BlurRadius = 6 + 16 * k;
+                glow.Opacity = 0.30 + 0.55 * k;
+            };
+            _pulse.Start();
+        }
+
+        internal void StopPulse()
+        {
+            if (_pulse != null) { _pulse.Stop(); _pulse = null; }
+            if (_addRoomBtn == null) return;
+            _addRoomBtn.Effect = null;
+            // 还原成普通小按钮的样子（本地值盖着样式，得手动恢复）
+            _addRoomBtn.Background = PanelUi.B(PanelUi.Card);
+            _addRoomBtn.Foreground = PanelUi.B(PanelUi.Text);
+            _addRoomBtn.BorderBrush = PanelUi.B(PanelUi.Line);
+            _addRoomBtn.BorderThickness = new Thickness(1);
+        }
+
+        private static Color Mix(Color a, Color b, double t)
+        {
+            if (t < 0) t = 0; if (t > 1) t = 1;
+            return Color.FromRgb(
+                (byte)(a.R + (b.R - a.R) * t),
+                (byte)(a.G + (b.G - a.G) * t),
+                (byte)(a.B + (b.B - a.B) * t));
+        }
+
         public void Refresh()
         {
             if (_main == null) return;
@@ -345,6 +442,12 @@ namespace WorkstationStudio
                 _gridSw.Background = PanelUi.B(Safe(room.GridColor, Color.FromRgb(44, 51, 63)));
                 _floorTx.Text = (room.FloorColor ?? "").ToUpperInvariant();
                 _gridTx.Text = (room.GridColor ?? "").ToUpperInvariant();
+
+                // 房间名：解锁才能改，锁定时置灰只读
+                _name.Text = room.Name ?? "";
+                _name.IsEnabled = !room.Locked;
+                _name.Opacity = room.Locked ? 0.5 : 1;
+                _name.ToolTip = room.Locked ? "房间已锁定，解锁后才能改名" : "改完按回车（或点别处）生效";
 
                 _lock.IsChecked = room.Locked;
                 _lock.Content = room.Locked ? "已锁" : "锁";

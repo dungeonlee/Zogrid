@@ -127,6 +127,114 @@ namespace WorkstationStudio
             }
         }
 
+        // ---------- 生成空白导入模板 ----------
+        // 手写一个最小 xlsx（inlineStr，不依赖 sharedStrings），表头文字与 ReadMachines 的列名识别规则对齐。
+        public static void WriteTemplate(string path)
+        {
+            string[] headers = { "姓名", "工号", "内外网", "MAC地址", "IP地址", "备注（型号/配置）", "财务编码", "二维码" };
+            int[] widths = { 12, 12, 11, 21, 17, 30, 15, 20 };
+
+            string sheetXml = BuildTemplateSheet(headers, widths);
+
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            if (File.Exists(path)) File.Delete(path);
+
+            using (Package pkg = Package.Open(path, FileMode.Create))
+            {
+                PackagePart wb = pkg.CreatePart(new Uri("/xl/workbook.xml", UriKind.Relative),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", CompressionOption.Normal);
+                PackagePart st = pkg.CreatePart(new Uri("/xl/styles.xml", UriKind.Relative),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml", CompressionOption.Normal);
+                PackagePart sh = pkg.CreatePart(new Uri("/xl/worksheets/sheet1.xml", UriKind.Relative),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml", CompressionOption.Normal);
+
+                pkg.CreateRelationship(new Uri("xl/workbook.xml", UriKind.Relative), TargetMode.Internal,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument");
+                wb.CreateRelationship(new Uri("/xl/styles.xml", UriKind.Relative), TargetMode.Internal,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles");
+                PackageRelationship relSheet = wb.CreateRelationship(new Uri("/xl/worksheets/sheet1.xml", UriKind.Relative),
+                    TargetMode.Internal, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet");
+
+                string workbookXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"" +
+                    " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+                    "<sheets><sheet name=\"工位数据\" sheetId=\"1\" r:id=\"" + relSheet.Id + "\"/></sheets>" +
+                    "</workbook>";
+
+                WritePart(wb, workbookXml);
+                WritePart(st, TemplateStyles);
+                WritePart(sh, sheetXml);
+            }
+        }
+
+        private const string TemplateStyles =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+            "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+            "<fonts count=\"2\">" +
+            "<font><sz val=\"11\"/><color theme=\"1\"/><name val=\"等线\"/><family val=\"2\"/></font>" +
+            "<font><b/><sz val=\"11\"/><color rgb=\"FF1F2A37\"/><name val=\"等线\"/><family val=\"2\"/></font>" +
+            "</fonts>" +
+            "<fills count=\"3\">" +
+            "<fill><patternFill patternType=\"none\"/></fill>" +
+            "<fill><patternFill patternType=\"gray125\"/></fill>" +
+            "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFE8EEF6\"/><bgColor indexed=\"64\"/></patternFill></fill>" +
+            "</fills>" +
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>" +
+            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
+            "<cellXfs count=\"2\">" +
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
+            "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/>" +
+            "</cellXfs>" +
+            "<cellStyles count=\"1\"><cellStyle name=\"常规\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
+            "</styleSheet>";
+
+        private static string BuildTemplateSheet(string[] headers, int[] widths)
+        {
+            var sb = new StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+            sb.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+            // 冻结表头行
+            sb.Append("<sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\">");
+            sb.Append("<pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/>");
+            sb.Append("</sheetView></sheetViews>");
+            sb.Append("<sheetFormatPr defaultRowHeight=\"16.5\"/>");
+            sb.Append("<cols>");
+            for (int i = 0; i < headers.Length; i++)
+                sb.Append("<col min=\"").Append(i + 1).Append("\" max=\"").Append(i + 1)
+                  .Append("\" width=\"").Append(widths[i]).Append("\" customWidth=\"1\"/>");
+            sb.Append("</cols>");
+            sb.Append("<sheetData><row r=\"1\" ht=\"26\" customHeight=\"1\">");
+            for (int i = 0; i < headers.Length; i++)
+                sb.Append("<c r=\"").Append(ColName(i)).Append("1\" t=\"inlineStr\" s=\"1\"><is><t>")
+                  .Append(XmlEsc(headers[i])).Append("</t></is></c>");
+            sb.Append("</row></sheetData>");
+            sb.Append("<autoFilter ref=\"A1:").Append(ColName(headers.Length - 1)).Append("1\"/>");
+            sb.Append("</worksheet>");
+            return sb.ToString();
+        }
+
+        private static void WritePart(PackagePart part, string xml)
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(xml);
+            using (Stream s = part.GetStream(FileMode.Create, FileAccess.Write))
+                s.Write(bytes, 0, bytes.Length);
+        }
+
+        private static string XmlEsc(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+        }
+
+        private static string ColName(int idx)
+        {
+            string s = "";
+            int n = idx + 1;
+            while (n > 0) { int r = (n - 1) % 26; s = (char)('A' + r) + s; n = (n - 1) / 26; }
+            return s;
+        }
+
         public static Dictionary<string, List<MachineInfo>> ReadMachines(string path)
         {
             var result = new Dictionary<string, List<MachineInfo>>(StringComparer.OrdinalIgnoreCase);

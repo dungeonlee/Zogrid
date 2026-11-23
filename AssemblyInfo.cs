@@ -1,10 +1,10 @@
 using System.Reflection;
 
 // 版本号与 Models.cs 里的 AppInfo.Version 保持一致
-[assembly: AssemblyTitle("工位管理系统")]
-[assembly: AssemblyDescription("按房间划分的工位与机器管理（含房间布局黑白打印）")]
-[assembly: AssemblyProduct("工位管理系统")]
-[assembly: AssemblyCompany("")]
-[assembly: AssemblyCopyright("")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyTitle("卓格 Zogrid")]
+[assembly: AssemblyDescription("卓格 · 工位 · 机房 · 座位布局管理（闭源免费软件）")]
+[assembly: AssemblyProduct("卓格")]
+[assembly: AssemblyCompany("Michael")]
+[assembly: AssemblyCopyright("Copyright © 2026 Michael. 保留所有权利。")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
