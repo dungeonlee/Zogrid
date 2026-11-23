@@ -141,7 +141,8 @@ namespace WorkstationStudio
             RebuildModelColors();
             RedrawCanvas();
             UpdateSavePathText();
-            Status("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · Ctrl 拖动格子互换");
+            Status("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · 中键拖动画布 · Ctrl 拖动格子互换");
+
 
             canvasScroll.PreviewMouseDown += CanvasScroll_PreviewMouseDown;
             canvasScroll.PreviewMouseMove += CanvasScroll_PreviewMouseMove;
@@ -2117,6 +2118,109 @@ namespace WorkstationStudio
             RunAfterMenuClose(delegate { BtnSync_Click(null, null); });
         }
 
+        private void MenuExportPeople_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(ExportPeopleTable);
+        }
+
+        // 导出当前房间的人员表：列与导入模板完全一致，一人多机就多行，网线口号一起带上
+        private void ExportPeopleTable()
+        {
+            if (_room == null) { Status("没有可导出的房间"); return; }
+
+            int people;
+            var rows = BuildPeopleRows(out people);
+
+            if (rows.Count == 0)
+            {
+                MessageBox.Show("当前房间「" + _room.Name + "」里还没有人名，没什么可导出的。\n\n先把房间里工位的人名填上。",
+                    "没有人员", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string initDir = System.IO.Path.GetDirectoryName(_curSavePath);
+            if (string.IsNullOrEmpty(initDir) || !System.IO.Directory.Exists(initDir))
+                initDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+
+            var dlg = new SaveFileDialog
+            {
+                Filter = "Excel 表格 (*.xlsx)|*.xlsx",
+                Title = "导出人员表",
+                FileName = "卓格人员表-" + SafeFileNamePart(_room.Name) + "-" + DateTime.Now.ToString("MMdd") + ".xlsx",
+                InitialDirectory = initDir
+            };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                Storage.WritePeople(dlg.FileName, rows);
+                Status("已导出 " + people + " 人 / " + rows.Count + " 行 → " + dlg.FileName);
+                var ask = MessageBox.Show(
+                    "已导出「" + _room.Name + "」的人名、工号、内外网、MAC、IP、备注、网线口号、显示器型号，共 "
+                    + people + " 人 / " + rows.Count + " 行。\n\n" + dlg.FileName +
+                    "\n\n列和导入模板一致，改完可以直接「导入表格 → 同步到工位」。\n\n现在打开看看吗？",
+                    "导出完成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                if (ask == MessageBoxResult.Yes) System.Diagnostics.Process.Start(dlg.FileName);
+            }
+            catch (Exception ex) { MessageBox.Show("导出失败: " + ex.Message, "错误"); }
+        }
+
+        // 把当前房间里的人（含每人名下的机器）摊成表格行；people 返回人名个数
+        private List<string[]> BuildPeopleRows(out int people)
+        {
+            people = 0;
+            var rows = new List<string[]>();
+            if (_room == null || _room.Blocks == null) return rows;
+
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cells == null) continue;
+                foreach (var cell in b.Cells)
+                {
+                    string nm = (cell.Name ?? "").Trim();
+                    if (nm.Length == 0) continue;
+                    people++;
+                    string port = (cell.Port ?? "").Trim();
+                    string emp = (cell.EmployeeId ?? "").Trim();
+
+                    if (cell.Machines != null && cell.Machines.Count > 0)
+                    {
+                        foreach (var mi in cell.Machines)
+                        {
+                            string note = (mi.Note ?? "").Trim();
+                            if (note.Length == 0) note = (mi.Model ?? "").Trim();
+                            string e = (mi.EmployeeId ?? "").Trim();
+                            string mon = (mi.Monitor ?? "").Trim();
+                            if (mon.Length == 0) mon = (cell.Monitor ?? "").Trim();
+                            rows.Add(new[]
+                            {
+                                nm, e.Length > 0 ? e : emp,
+                                (mi.NetType ?? "").Trim(), (mi.Mac ?? "").Trim(), (mi.Ip ?? "").Trim(),
+                                note, port, mon
+                            });
+                        }
+                    }
+                    else
+                    {
+                        // 只有人名（还没同步过机器）：备注里放主机型号，回来还能认得出
+                        rows.Add(new[] { nm, emp, "", "", "", (cell.Computer ?? "").Trim(), port, (cell.Monitor ?? "").Trim() });
+                    }
+                }
+            }
+            return rows;
+        }
+
+        // 文件名里不能出现的字符换成下划线
+        private static string SafeFileNamePart(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "房间";
+            var sb = new StringBuilder(s.Length);
+            char[] bad = System.IO.Path.GetInvalidFileNameChars();
+            foreach (char ch in s)
+                sb.Append(Array.IndexOf(bad, ch) >= 0 ? '_' : ch);
+            string r = sb.ToString().Trim();
+            return r.Length == 0 ? "房间" : r;
+        }
+
         private void SaveDataTemplate()
         {
             string initDir = System.IO.Path.GetDirectoryName(_curSavePath);
@@ -2136,7 +2240,7 @@ namespace WorkstationStudio
                 Status("模板已生成: " + dlg.FileName);
                 var ask = MessageBox.Show(
                     "空白模板已保存：\n" + dlg.FileName +
-                    "\n\n填好「姓名」以及工号 / 内外网 / MAC / IP / 备注（型号）后，回到程序：\n" +
+                    "\n\n填好「姓名」以及工号 / 内外网 / MAC / IP / 备注（型号）/ 网线口号 / 显示器型号 后，回到程序：\n" +
                     "数据 ▾ → 导入表格 →（点同步到工位）\n\n现在打开这个模板吗？",
                     "模板已生成", MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (ask == MessageBoxResult.Yes) System.Diagnostics.Process.Start(dlg.FileName);
@@ -2166,7 +2270,7 @@ namespace WorkstationStudio
                     return;
                 }
                 Status("已读取 " + rows + " 条机器记录（" + _machines.Count + " 人），点「同步到工位」填入房间");
-                MessageBox.Show("读取到 " + _machines.Count + " 人、共 " + rows + " 条机器记录。\n再点「同步到工位」，会按人名自动填入型号 / IP / MAC / 工号。", "导入成功");
+                MessageBox.Show("读取到 " + _machines.Count + " 人、共 " + rows + " 条机器记录。\n再点「同步到工位」，会按人名自动填入型号 / IP / MAC / 工号 / 网线口号 / 显示器。", "导入成功");
             }
             catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); }
         }
@@ -2195,7 +2299,7 @@ namespace WorkstationStudio
                 }
             }
 
-            int matched = 0, filled = 0, fuzzyMatched = 0;
+            int matched = 0, filled = 0, fuzzyMatched = 0, portsFilled = 0, monitorsFilled = 0;
             var unmatched = new List<string>();
             int skippedLocked = 0;
             foreach (var room in _app.Rooms)
@@ -2256,13 +2360,30 @@ namespace WorkstationStudio
                         if (models.Count > 0) { cell.Computer = string.Join(" ", models.ToArray()); filled++; }
                         var emp = take.FirstOrDefault(m => !string.IsNullOrEmpty(m.EmployeeId));
                         if (emp != null && string.IsNullOrEmpty(cell.EmployeeId)) cell.EmployeeId = emp.EmployeeId;
+                        // 网线口号：表里有值就写进这个人所在格子的网口（表里是空的就不动，
+                        // 免得把墙上已经核过的口号擦掉）。同一个人多台机器时取第一条填了的。
+                        var portHit = take.FirstOrDefault(m => !string.IsNullOrEmpty((m.Port ?? "").Trim()));
+                        if (portHit != null)
+                        {
+                            string pv = portHit.Port.Trim();
+                            if (pv != cell.Port) { cell.Port = pv; portsFilled++; }
+                        }
+                        // 显示器型号：同理，表里有值就写到格子底部的显示器文字里，空值不动。
+                        // 这份数据跟着存档一起存，下次打开还在。
+                        var monHit = take.FirstOrDefault(m => !string.IsNullOrEmpty((m.Monitor ?? "").Trim()));
+                        if (monHit != null)
+                        {
+                            string mv = monHit.Monitor.Trim();
+                            if (mv != cell.Monitor) { cell.Monitor = mv; monitorsFilled++; }
+                        }
                     }
             }
 
             RedrawCanvas();
             if (_selBlock != null && _selCell != null) SelectCell(_selBlock, _selCell);
             string lockTip = skippedLocked > 0 ? "（跳过 " + skippedLocked + " 个已锁房间）" : "";
-            Status("同步完成: 匹配 " + matched + " 个工位（模糊 " + fuzzyMatched + " 个），填入型号 " + filled + lockTip);
+            Status("同步完成: 匹配 " + matched + " 个工位（模糊 " + fuzzyMatched + " 个），填入型号 " + filled
+                + "，网线口号 " + portsFilled + "，显示器 " + monitorsFilled + lockTip);
 
             string tip = "";
             if (unmatched.Count > 0)
@@ -2271,8 +2392,24 @@ namespace WorkstationStudio
                 tip = "\n\n没对上的名字（" + unmatched.Count + " 个）:\n" + string.Join("、", unmatched.GetRange(0, show).ToArray());
                 if (unmatched.Count > show) tip += " …";
             }
-            MessageBox.Show("同步完成\n匹配工位: " + matched + "（其中模糊 " + fuzzyMatched + "）\n填入型号: " + filled + lockTip + tip,
+            MessageBox.Show("同步完成\n匹配工位: " + matched + "（其中模糊 " + fuzzyMatched + "）\n填入型号: " + filled
+                + "\n填入网线口号: " + portsFilled + "\n填入显示器: " + monitorsFilled + lockTip + tip,
                 "同步结果");
+        }
+
+        // 顶部工具栏 / 底部机器统计条：不出横向滚动条，鼠标滚轮在条上滚就是左右移动
+        // 向上滚往左、向下滚往右；已经到两头就把事件还给外层，不影响别处的滚轮
+        private void HScroll_Wheel(object sender, MouseWheelEventArgs e)
+        {
+            var sv = sender as ScrollViewer;
+            if (sv == null || sv.ScrollableWidth <= 0) return;
+            double step = (e.Delta / 120.0) * 90;
+            double target = sv.HorizontalOffset - step;
+            if (target < 0) target = 0;
+            if (target > sv.ScrollableWidth) target = sv.ScrollableWidth;
+            if (Math.Abs(target - sv.HorizontalOffset) < 0.5) return;
+            sv.ScrollToHorizontalOffset(target);
+            e.Handled = true;
         }
 
         // 姓名在表格姓名列里找不到时：去每行的备注（含二维码列）里模糊找这个名字

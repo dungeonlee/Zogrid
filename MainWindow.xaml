@@ -54,7 +54,10 @@
                             Margin="12,0,0,0" ToolTip="卓格 · 版本、版权与使用条款"/>
                 </StackPanel>
 
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <!-- 横向不出滚动条：滚轮在工具栏上滚就是左右移动（HScroll_Wheel） -->
+                <ScrollViewer x:Name="toolbarScroll" HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled"
+                              PreviewMouseWheel="HScroll_Wheel">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="卓格" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                         <TextBlock Text="Zogrid" FontSize="10.5" Foreground="#5A6572"
@@ -96,8 +99,9 @@
                     <Button Content="导入表格…" Style="{StaticResource MenuBtn}" Click="MenuImport_Click"/>
                     <Border Height="1" Background="#2A323D" Margin="8,4"/>
                     <Button Content="同步到工位" Style="{StaticResource MenuBtn}" Click="MenuSync_Click"/>
-                    <TextBlock Text="填好模板 → 导入 → 同步，按人名自动填型号/IP/MAC"
-                               FontSize="10.5" Foreground="#6B7887" TextWrapping="Wrap"
+                    <Button Content="导出人员表…" Style="{StaticResource MenuBtn}" Click="MenuExportPeople_Click"/>
+                    <TextBlock Text="新建房间只填人名就可以，其余数据从填好的模板来"
+                               FontSize="10.5" Foreground="#6B7887" TextWrapping="Wrap" LineHeight="16"
                                Margin="11,6,8,4"/>
                 </StackPanel>
             </Border>
@@ -263,7 +267,8 @@
             <!-- 中: 房间画布 -->
             <Border Grid.Column="1" Background="{StaticResource BgDeep}">
                 <Grid>
-                    <ScrollViewer x:Name="canvasScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                    <!-- 画布也不出滚动条：滚轮缩放、中键拖动画布、F5 看全 -->
+                    <ScrollViewer x:Name="canvasScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
                                   Background="#0F1216" Loaded="CanvasScroll_Loaded"
                                   PreviewMouseWheel="CanvasScroll_PreviewMouseWheel">
                         <Grid x:Name="canvasWrap" Margin="640">
@@ -273,7 +278,7 @@
                             <Canvas x:Name="roomCanvas" Background="#171A20" AllowDrop="True"
                                     Drop="RoomCanvas_Drop" DragOver="RoomCanvas_DragOver"
                                     MouseLeftButtonDown="RoomCanvas_MouseLeftButtonDown"/>
-                            <TextBlock x:Name="canvasHint" Text="从左侧工位库拖出工位块放到这里 · 按住 Ctrl 拖动格子可互换内容 · 滚轮缩放 · F5 看全"
+                            <TextBlock x:Name="canvasHint" Text="从左侧工位库拖出工位块放到这里 · 按住 Ctrl 拖动格子可互换内容 · 滚轮缩放 · 中键拖动平移 · F5 看全"
                                        Foreground="#5A6572" FontSize="14" IsHitTestVisible="False"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
@@ -291,7 +296,10 @@
                     <TextBlock x:Name="statsSummary" Text="" FontSize="10.5" Foreground="{StaticResource TextSub}"
                                VerticalAlignment="Center" Margin="10,2,0,0"/>
                 </StackPanel>
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <!-- 横向不出滚动条：滚轮在统计条上滚就是左右移动（HScroll_Wheel） -->
+                <ScrollViewer x:Name="statsScroll" HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled"
+                              PreviewMouseWheel="HScroll_Wheel">
                     <StackPanel x:Name="statsHost" Orientation="Horizontal"/>
                 </ScrollViewer>
             </DockPanel>

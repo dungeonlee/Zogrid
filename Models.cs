@@ -25,6 +25,11 @@ namespace WorkstationStudio
         [DataMember] public string Ip { get; set; }
         [DataMember] public string Mac { get; set; }
         [DataMember] public string NetType { get; set; }
+        // 网线口号（表格里“网线口号”那一列，可以带空格，如“3F-12 A”）
+        [DataMember] public string Port { get; set; }
+        // 显示器型号（表格里“显示器型号”那一列）
+        [DataMember] public string Monitor { get; set; }
+        // 旧版模板里叫“财务编码”的列，保留只为兼容老存档，不再显示
         [DataMember] public string Finance { get; set; }
         [DataMember] public string QrCode { get; set; }
         [DataMember] public string Note { get; set; }
@@ -35,7 +40,7 @@ namespace WorkstationStudio
         public MachineInfo()
         {
             Model = ""; EmployeeId = ""; Ip = ""; Mac = ""; NetType = "";
-            Finance = ""; QrCode = ""; Note = "";
+            Port = ""; Finance = ""; QrCode = ""; Note = ""; Monitor = "";
             Solid = false; SolidSet = false;
         }
 

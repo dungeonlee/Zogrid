@@ -87,11 +87,11 @@ namespace WorkstationStudio
         }
 
         // ---------- 读 xlsx（标准库，无第三方依赖） ----------
-        // 表头自动识别：姓名 / id(工号) / MAC / IP / 内外 / 财务 / 二维码 / 备注
-        // 没有表头才退回老版固定列位：0人名 1工号 2MAC 3IP 4内外 5财务 6二维码 7备注
+        // 表头自动识别：姓名 / id(工号) / MAC / IP / 内外 / 网线口号 / 显示器型号 / 二维码 / 备注
+        // 没有表头才退回老版固定列位：0人名 1工号 2MAC 3IP 4内外 5网线口号(老版是财务编码) 6二维码 7备注
         private class ColMap
         {
-            public int Name = 0, EmployeeId = 1, Mac = 2, Ip = 3, NetType = 4, Finance = 5, QrCode = 6, Note = 7;
+            public int Name = 0, EmployeeId = 1, Mac = 2, Ip = 3, NetType = 4, Port = 5, QrCode = 6, Note = 7, Monitor = -1;
 
             public static ColMap Legacy { get { return new ColMap(); } }
 
@@ -106,7 +106,7 @@ namespace WorkstationStudio
                 }
                 if (!hasName) return null;
 
-                var m = new ColMap { Name = -1, EmployeeId = -1, Mac = -1, Ip = -1, NetType = -1, Finance = -1, QrCode = -1, Note = -1 };
+                var m = new ColMap { Name = -1, EmployeeId = -1, Mac = -1, Ip = -1, NetType = -1, Port = -1, Monitor = -1, QrCode = -1, Note = -1 };
                 foreach (var kv in row)
                 {
                     string t = (kv.Value ?? "").Trim().ToLowerInvariant().Replace(" ", "");
@@ -117,7 +117,10 @@ namespace WorkstationStudio
                     else if (t.Contains("mac") || t.Contains("物理地址")) { if (m.Mac < 0) m.Mac = c; }
                     else if (t == "ip" || t.Contains("ip地址")) { if (m.Ip < 0) m.Ip = c; }
                     else if (t.Contains("二维码") || t.Contains("扫码") || t.Contains("条码") || t == "qr") { if (m.QrCode < 0) m.QrCode = c; }
-                    else if (t.Contains("财务")) { if (m.Finance < 0) m.Finance = c; }
+                    // 网线口号（含“网口号/端口号”叫法）；老模板写的“财务编码”也认，直接当网线口号用
+                    else if (t.Contains("网线") || t.Contains("网口") || t.Contains("端口") || t.Contains("财务")) { if (m.Port < 0) m.Port = c; }
+                    // 显示器要放在“备注/型号”之前判断，否则“显示器型号”会被当成备注列
+                    else if (t.Contains("显示器") || t.Contains("屏幕") || t.Contains("monitor")) { if (m.Monitor < 0) m.Monitor = c; }
                     else if (t.Contains("备注") || t.Contains("说明") || t.Contains("机器") ||
                              t.Contains("型号") || t.Contains("配置") || t.Contains("描述")) { if (m.Note < 0) m.Note = c; }
                     else if (t.Contains("内外") || t.Contains("网络") || t.Contains("网别") || t.Contains("内网")) { if (m.NetType < 0) m.NetType = c; }
@@ -127,14 +130,27 @@ namespace WorkstationStudio
             }
         }
 
-        // ---------- 生成空白导入模板 ----------
+        // ---------- 生成表格：空白导入模板 / 导出人员表 ----------
         // 手写一个最小 xlsx（inlineStr，不依赖 sharedStrings），表头文字与 ReadMachines 的列名识别规则对齐。
+        // “网线口号”允许带空格（如“3F-12 A”），全程按文本读写，不会把中间空格吃掉。
+        public static readonly string[] PeopleHeaders =
+            { "姓名", "工号", "内外网", "MAC地址", "IP地址", "备注（型号/配置）", "网线口号", "显示器型号" };
+        private static readonly int[] PeopleWidths = { 12, 12, 11, 21, 17, 30, 20, 20 };
+
         public static void WriteTemplate(string path)
         {
-            string[] headers = { "姓名", "工号", "内外网", "MAC地址", "IP地址", "备注（型号/配置）", "财务编码", "二维码" };
-            int[] widths = { 12, 12, 11, 21, 17, 30, 15, 20 };
+            WriteSheet(path, "工位数据", PeopleHeaders, PeopleWidths, null);
+        }
 
-            string sheetXml = BuildTemplateSheet(headers, widths);
+        // 导出人员表：列与导入模板完全一致，一人多机就多行，改完可以直接再导入同步
+        public static void WritePeople(string path, List<string[]> rows)
+        {
+            WriteSheet(path, "人员表", PeopleHeaders, PeopleWidths, rows);
+        }
+
+        public static void WriteSheet(string path, string sheetName, string[] headers, int[] widths, List<string[]> rows)
+        {
+            string sheetXml = BuildSheet(headers, widths, rows);
 
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
@@ -159,7 +175,8 @@ namespace WorkstationStudio
                 string workbookXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"" +
                     " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
-                    "<sheets><sheet name=\"工位数据\" sheetId=\"1\" r:id=\"" + relSheet.Id + "\"/></sheets>" +
+                    "<sheets><sheet name=\"" + XmlEsc(string.IsNullOrEmpty(sheetName) ? "工位数据" : sheetName) +
+                    "\" sheetId=\"1\" r:id=\"" + relSheet.Id + "\"/></sheets>" +
                     "</workbook>";
 
                 WritePart(wb, workbookXml);
@@ -189,7 +206,7 @@ namespace WorkstationStudio
             "<cellStyles count=\"1\"><cellStyle name=\"常规\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
             "</styleSheet>";
 
-        private static string BuildTemplateSheet(string[] headers, int[] widths)
+        private static string BuildSheet(string[] headers, int[] widths, List<string[]> rows)
         {
             var sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
@@ -208,7 +225,28 @@ namespace WorkstationStudio
             for (int i = 0; i < headers.Length; i++)
                 sb.Append("<c r=\"").Append(ColName(i)).Append("1\" t=\"inlineStr\" s=\"1\"><is><t>")
                   .Append(XmlEsc(headers[i])).Append("</t></is></c>");
-            sb.Append("</row></sheetData>");
+            sb.Append("</row>");
+
+            // 数据行：全部按文本写，MAC/IP/网线口号里的前导 0 与空格都保得住
+            if (rows != null)
+            {
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    string[] row = rows[r];
+                    sb.Append("<row r=\"").Append(r + 2).Append("\">");
+                    for (int c = 0; c < headers.Length; c++)
+                    {
+                        string v = (row != null && c < row.Length) ? (row[c] ?? "") : "";
+                        if (v.Length == 0) continue;
+                        sb.Append("<c r=\"").Append(ColName(c)).Append(r + 2)
+                          .Append("\" t=\"inlineStr\" s=\"0\"><is><t xml:space=\"preserve\">")
+                          .Append(XmlEsc(v)).Append("</t></is></c>");
+                    }
+                    sb.Append("</row>");
+                }
+            }
+
+            sb.Append("</sheetData>");
             sb.Append("<autoFilter ref=\"A1:").Append(ColName(headers.Length - 1)).Append("1\"/>");
             sb.Append("</worksheet>");
             return sb.ToString();
@@ -312,13 +350,16 @@ namespace WorkstationStudio
                     m.Mac = Get(cells, map.Mac).Trim();
                     m.Ip = Get(cells, map.Ip).Trim();
                     m.NetType = Get(cells, map.NetType).Trim();
-                    m.Finance = Get(cells, map.Finance).Trim();
+                    // 网线口号：只去首尾空白，中间的空格原样留着（“3F-12 A”不该被压成“3F-12A”）
+                    m.Port = Get(cells, map.Port).Trim();
                     m.QrCode = Get(cells, map.QrCode).Trim();
+                    m.Monitor = Get(cells, map.Monitor).Trim();
                     m.Note = Get(cells, map.Note).Trim();
                     m.Model = ParseModel(m.Note);
 
-                    // 整行几乎全空就跳过
-                    if (m.EmployeeId.Length == 0 && m.Mac.Length == 0 && m.Ip.Length == 0 && m.Note.Length == 0) continue;
+                    // 整行几乎全空就跳过；只填了网线口号 / 显示器的也算有效行
+                    if (m.EmployeeId.Length == 0 && m.Mac.Length == 0 && m.Ip.Length == 0
+                        && m.Note.Length == 0 && m.Port.Length == 0 && m.Monitor.Length == 0) continue;
 
                     if (!result.ContainsKey(name)) result[name] = new List<MachineInfo>();
                     result[name].Add(m);
