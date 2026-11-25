@@ -97,11 +97,15 @@ namespace WorkstationStudio
 
             public static ColMap FromHeader(Dictionary<int, string> row)
             {
+                // 中英文表头都认：中文界面生成中文表头，其他语言生成英文表头，两边都要能导回来
                 bool hasName = false;
                 foreach (var kv in row)
                 {
                     string t = (kv.Value ?? "").Trim();
-                    if (t == "姓名" || t == "名字" || t == "人员" || t == "员工姓名" || t == "员工")
+                    string tl = t.ToLowerInvariant();
+                    if (t == "姓名" || t == "名字" || t == "人员" || t == "员工姓名" || t == "员工"
+                        || tl == "name" || tl == "full name" || tl == "employee name"
+                        || t == "氏名" || t == "이름")
                     { hasName = true; break; }
                 }
                 if (!hasName) return null;
@@ -113,18 +117,26 @@ namespace WorkstationStudio
                     if (t.Length == 0) continue;
                     int c = kv.Key;
 
-                    if (t == "姓名" || t == "名字" || t == "人员" || t == "员工姓名" || t == "员工") { if (m.Name < 0) m.Name = c; }
-                    else if (t.Contains("mac") || t.Contains("物理地址")) { if (m.Mac < 0) m.Mac = c; }
-                    else if (t == "ip" || t.Contains("ip地址")) { if (m.Ip < 0) m.Ip = c; }
-                    else if (t.Contains("二维码") || t.Contains("扫码") || t.Contains("条码") || t == "qr") { if (m.QrCode < 0) m.QrCode = c; }
+                    if (t == "姓名" || t == "名字" || t == "人员" || t == "员工姓名" || t == "员工"
+                        || t == "name" || t == "fullname" || t == "employeename" || t == "氏名" || t == "이름")
+                    { if (m.Name < 0) m.Name = c; }
+                    else if (t.Contains("mac") || t.Contains("物理地址") || t.Contains("physical")) { if (m.Mac < 0) m.Mac = c; }
+                    else if (t == "ip" || t.Contains("ip地址") || t.Contains("ipaddress")) { if (m.Ip < 0) m.Ip = c; }
+                    else if (t.Contains("二维码") || t.Contains("扫码") || t.Contains("条码") || t.Contains("qr")) { if (m.QrCode < 0) m.QrCode = c; }
                     // 网线口号（含“网口号/端口号”叫法）；老模板写的“财务编码”也认，直接当网线口号用
-                    else if (t.Contains("网线") || t.Contains("网口") || t.Contains("端口") || t.Contains("财务")) { if (m.Port < 0) m.Port = c; }
+                    else if (t.Contains("网线") || t.Contains("网口") || t.Contains("端口") || t.Contains("财务")
+                             || t.Contains("port") || t.Contains("outlet") || t.Contains("jack")) { if (m.Port < 0) m.Port = c; }
                     // 显示器要放在“备注/型号”之前判断，否则“显示器型号”会被当成备注列
-                    else if (t.Contains("显示器") || t.Contains("屏幕") || t.Contains("monitor")) { if (m.Monitor < 0) m.Monitor = c; }
-                    else if (t.Contains("备注") || t.Contains("说明") || t.Contains("机器") ||
-                             t.Contains("型号") || t.Contains("配置") || t.Contains("描述")) { if (m.Note < 0) m.Note = c; }
-                    else if (t.Contains("内外") || t.Contains("网络") || t.Contains("网别") || t.Contains("内网")) { if (m.NetType < 0) m.NetType = c; }
-                    else if (t == "id" || t.Contains("工号") || t.Contains("员工号") || t.Contains("编号")) { if (m.EmployeeId < 0) m.EmployeeId = c; }
+                    else if (t.Contains("显示器") || t.Contains("屏幕") || t.Contains("螢幕")
+                             || t.Contains("monitor") || t.Contains("display")) { if (m.Monitor < 0) m.Monitor = c; }
+                    else if (t.Contains("备注") || t.Contains("说明") || t.Contains("机器")
+                             || t.Contains("型号") || t.Contains("配置") || t.Contains("描述")
+                             || t.Contains("note") || t.Contains("remark") || t.Contains("comment")
+                             || t.Contains("model") || t.Contains("config") || t.Contains("desc")) { if (m.Note < 0) m.Note = c; }
+                    else if (t.Contains("内外") || t.Contains("网络") || t.Contains("网别") || t.Contains("内网")
+                             || t.Contains("lan") || t.Contains("wan") || t.Contains("network")) { if (m.NetType < 0) m.NetType = c; }
+                    else if (t == "id" || t.Contains("工号") || t.Contains("员工号") || t.Contains("编号")
+                             || t.Contains("employeeid") || t.Contains("staffid") || t.Contains("empid")) { if (m.EmployeeId < 0) m.EmployeeId = c; }
                 }
                 return m;
             }
@@ -133,19 +145,29 @@ namespace WorkstationStudio
         // ---------- 生成表格：空白导入模板 / 导出人员表 ----------
         // 手写一个最小 xlsx（inlineStr，不依赖 sharedStrings），表头文字与 ReadMachines 的列名识别规则对齐。
         // “网线口号”允许带空格（如“3F-12 A”），全程按文本读写，不会把中间空格吃掉。
-        public static readonly string[] PeopleHeaders =
+        // 中文界面用中文表头；其他语言统一用英文表头（不是直译成日/韩/法/德，
+        // 免得对方看不懂，也方便和别的系统对接）。导入时两种表头都认。
+        private static readonly string[] ZhHeaders =
             { "姓名", "工号", "内外网", "MAC地址", "IP地址", "备注（型号/配置）", "网线口号", "显示器型号" };
-        private static readonly int[] PeopleWidths = { 12, 12, 11, 21, 17, 30, 20, 20 };
+        private static readonly string[] EnHeaders =
+            { "Name", "Employee ID", "LAN/WAN", "MAC", "IP", "Note (Model/Config)", "Port Label", "Monitor Model" };
+
+        public static string[] PeopleHeaders
+        {
+            get { return Loc.IsZhLike ? ZhHeaders : EnHeaders; }
+        }
+
+        private static readonly int[] PeopleWidths = { 12, 14, 11, 21, 17, 30, 20, 20 };
 
         public static void WriteTemplate(string path)
         {
-            WriteSheet(path, "工位数据", PeopleHeaders, PeopleWidths, null);
+            WriteSheet(path, Loc.T("工位数据"), PeopleHeaders, PeopleWidths, null);
         }
 
         // 导出人员表：列与导入模板完全一致，一人多机就多行，改完可以直接再导入同步
         public static void WritePeople(string path, List<string[]> rows)
         {
-            WriteSheet(path, "人员表", PeopleHeaders, PeopleWidths, rows);
+            WriteSheet(path, Loc.T("人员表"), PeopleHeaders, PeopleWidths, rows);
         }
 
         public static void WriteSheet(string path, string sheetName, string[] headers, int[] widths, List<string[]> rows)
@@ -175,7 +197,7 @@ namespace WorkstationStudio
                 string workbookXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                     "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"" +
                     " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
-                    "<sheets><sheet name=\"" + XmlEsc(string.IsNullOrEmpty(sheetName) ? "工位数据" : sheetName) +
+                    "<sheets><sheet name=\"" + XmlEsc(string.IsNullOrEmpty(sheetName) ? Loc.T("工位数据") : sheetName) +
                     "\" sheetId=\"1\" r:id=\"" + relSheet.Id + "\"/></sheets>" +
                     "</workbook>";
 
@@ -185,12 +207,15 @@ namespace WorkstationStudio
             }
         }
 
-        private const string TemplateStyles =
+        // 中日韩界面用等线，其他语言用 Calibri（英文表格里等线不好看，而且很多机器没这字体）
+        private static string SheetFont { get { return Loc.IsCjk ? "等线" : "Calibri"; } }
+
+        private static readonly string TemplateStyles =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
             "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
             "<fonts count=\"2\">" +
-            "<font><sz val=\"11\"/><color theme=\"1\"/><name val=\"等线\"/><family val=\"2\"/></font>" +
-            "<font><b/><sz val=\"11\"/><color rgb=\"FF1F2A37\"/><name val=\"等线\"/><family val=\"2\"/></font>" +
+            "<font><sz val=\"11\"/><color theme=\"1\"/><name val=\"" + SheetFont + "\"/><family val=\"2\"/></font>" +
+            "<font><b/><sz val=\"11\"/><color rgb=\"FF1F2A37\"/><name val=\"" + SheetFont + "\"/><family val=\"2\"/></font>" +
             "</fonts>" +
             "<fills count=\"3\">" +
             "<fill><patternFill patternType=\"none\"/></fill>" +
@@ -203,7 +228,7 @@ namespace WorkstationStudio
             "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
             "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/>" +
             "</cellXfs>" +
-            "<cellStyles count=\"1\"><cellStyle name=\"常规\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
+            "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
             "</styleSheet>";
 
         private static string BuildSheet(string[] headers, int[] widths, List<string[]> rows)
@@ -343,7 +368,9 @@ namespace WorkstationStudio
                     var cells = rows[i];
                     string name = Get(cells, map.Name).Trim();
                     if (name.Length == 0) continue;
-                    if (name == "姓名" || name == "名字" || name == "人员") continue;
+                    if (name == "姓名" || name == "名字" || name == "人员"
+                        || name.Equals("name", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("full name", StringComparison.OrdinalIgnoreCase)) continue;
 
                     var m = new MachineInfo();
                     m.EmployeeId = Get(cells, map.EmployeeId).Trim();

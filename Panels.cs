@@ -189,20 +189,20 @@ namespace WorkstationStudio
         {
             _main = main;
             StackPanel body;
-            var card = PanelUi.CardWindow(this, "房间属性", out body);
+            var card = PanelUi.CardWindow(this, Loc.T("房间属性"), out body);
             this.Content = card;
             this.Width = 306;
             PanelUi.ForwardFunctionKeys(this, main);
 
-            body.Children.Add(PanelUi.Label("当前房间"));
+            body.Children.Add(PanelUi.Label(Loc.T("当前房间")));
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
             _lock = new ToggleButton
             {
                 Width = 52, Height = 26, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(0),
-                Content = "锁", FontSize = 11.5, Cursor = Cursors.Hand,
+                Content = Loc.T("锁"), FontSize = 11.5, Cursor = Cursors.Hand,
                 Background = PanelUi.B(PanelUi.Card), Foreground = PanelUi.B(PanelUi.Text),
                 BorderBrush = PanelUi.B(PanelUi.Line), BorderThickness = new Thickness(1),
-                ToolTip = "锁上以后这个房间的所有内容都不能改（再点解锁）",
+                ToolTip = Loc.T("锁上以后这个房间的所有内容都不能改（再点解锁）"),
                 Style = PanelUi.FlatToggle()
             };
             _lock.Click += (s, e) => { _main.SetRoomLock(_lock.IsChecked == true); Refresh(); };
@@ -215,7 +215,7 @@ namespace WorkstationStudio
             body.Children.Add(row);
 
             // 房间改名：解锁后可直接改，回车或点别处生效；锁定状态只能看
-            body.Children.Add(PanelUi.Label("房间名（解锁后可改，回车生效）", 8));
+            body.Children.Add(PanelUi.Label(Loc.T("房间名（解锁后可改，回车生效）"), 8));
             _name = PanelUi.Box("");
             _name.Margin = new Thickness(0, 0, 0, 10);
             _name.KeyDown += (s, e) =>
@@ -226,7 +226,7 @@ namespace WorkstationStudio
             body.Children.Add(_name);
 
             // 新建房间：名字在这里先填，留空则自动按「房间N」编号
-            body.Children.Add(PanelUi.Label("新建房间名（留空自动编号）"));
+            body.Children.Add(PanelUi.Label(Loc.T("新建房间名（留空自动编号）")));
             _newName = PanelUi.Box("");
             _newName.Margin = new Thickness(0, 0, 0, 8);
             _newName.KeyDown += (s, e) =>
@@ -236,18 +236,18 @@ namespace WorkstationStudio
             body.Children.Add(_newName);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-            var add = SmallBtn("新建房间", false);
+            var add = SmallBtn(Loc.T("新建房间"), false);
             _addRoomBtn = add;
-            add.ToolTip = "按上面的名字新建房间（留空自动编号）";
+            add.ToolTip = Loc.T("按上面的名字新建房间（留空自动编号）");
             add.Click += (s, e) => DoCreateRoom();
-            var del = SmallBtn("删除房间", true);
+            var del = SmallBtn(Loc.T("删除房间"), true);
             del.Click += (s, e) => { _main.DeleteCurrentRoom(); Refresh(); };
             _delRoomBtn = del;
             btns.Children.Add(add);
             btns.Children.Add(del);
             body.Children.Add(btns);
 
-            body.Children.Add(PanelUi.Label("列（宽） / 行（高）"));
+            body.Children.Add(PanelUi.Label(Loc.T("列（宽） / 行（高）")));
             var sizeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             _cols = PanelUi.Box("");
             _cols.Width = 96; _cols.Margin = new Thickness(0, 0, 6, 0);
@@ -263,17 +263,17 @@ namespace WorkstationStudio
             var colors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
             _floorSw = Swatch(out _floorTx);
             _gridSw = Swatch(out _gridTx);
-            var fb = ColorBtn("地板色", _floorSw, _floorTx);
+            var fb = ColorBtn(Loc.T("地板色"), _floorSw, _floorTx);
             fb.Click += (s, e) => { _main.PickFloorColor(); Refresh(); };
-            var gb = ColorBtn("格线色", _gridSw, _gridTx);
+            var gb = ColorBtn(Loc.T("格线色"), _gridSw, _gridTx);
             gb.Click += (s, e) => { _main.PickGridColor(); Refresh(); };
             _floorBtn = fb;
             _gridBtn = gb;
             var c1 = new StackPanel { Width = 136 };
-            c1.Children.Add(PanelUi.Label("地板色"));
+            c1.Children.Add(PanelUi.Label(Loc.T("地板色")));
             c1.Children.Add(fb);
             var c2 = new StackPanel { Width = 136, Margin = new Thickness(8, 0, 0, 0) };
-            c2.Children.Add(PanelUi.Label("格线色"));
+            c2.Children.Add(PanelUi.Label(Loc.T("格线色")));
             c2.Children.Add(gb);
             colors.Children.Add(c1);
             colors.Children.Add(c2);
@@ -287,12 +287,12 @@ namespace WorkstationStudio
             body.Children.Add(_hint);
 
             // 打印：把这块地板上的全部工位按黑白线稿出一张布局图，走系统打印机
-            var printBtn = SmallBtn("打印房间布局", false);
+            var printBtn = SmallBtn(Loc.T("打印房间布局"), false);
             printBtn.Height = 30;
             printBtn.Margin = new Thickness(0, 12, 0, 0);
             printBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
             printBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
-            printBtn.ToolTip = "打印当前房间地板里的全部工位（黑白线稿，A4，调用系统打印机）";
+            printBtn.ToolTip = Loc.T("打印当前房间地板里的全部工位（黑白线稿，A4，调用系统打印机）");
             printBtn.Click += (s, e) => _main.PrintRoomLayout();
             body.Children.Add(printBtn);
 
@@ -346,7 +346,7 @@ namespace WorkstationStudio
             sp.Children.Add(sw);
             sp.Children.Add(tx);
             b.Content = sp;
-            b.ToolTip = "点开选" + label;
+            b.ToolTip = Loc.T("点开选") + label;
             return b;
         }
 
@@ -447,10 +447,10 @@ namespace WorkstationStudio
                 _name.Text = room.Name ?? "";
                 _name.IsEnabled = !room.Locked;
                 _name.Opacity = room.Locked ? 0.5 : 1;
-                _name.ToolTip = room.Locked ? "房间已锁定，解锁后才能改名" : "改完按回车（或点别处）生效";
+                _name.ToolTip = room.Locked ? Loc.T("房间已锁定，解锁后才能改名") : Loc.T("改完按回车（或点别处）生效");
 
                 _lock.IsChecked = room.Locked;
-                _lock.Content = room.Locked ? "已锁" : "锁";
+                _lock.Content = room.Locked ? Loc.T("已锁") : Loc.T("锁");
                 _lock.Background = PanelUi.B(room.Locked ? Color.FromRgb(0x7A, 0x5A, 0x1E) : PanelUi.Card);
                 _lock.Foreground = PanelUi.B(room.Locked ? Color.FromRgb(0xFF, 0xD9, 0x8A) : PanelUi.Text);
 
@@ -467,11 +467,11 @@ namespace WorkstationStudio
                 {
                     _delRoomBtn.IsEnabled = !room.Locked;
                     _delRoomBtn.Opacity = room.Locked ? 0.5 : 1;
-                    _delRoomBtn.ToolTip = room.Locked ? "房间已锁定，先解锁再删" : "删除当前房间（两次确认）";
+                    _delRoomBtn.ToolTip = room.Locked ? Loc.T("房间已锁定，先解锁再删") : Loc.T("删除当前房间（两次确认）");
                 }
                 _hint.Text = room.Locked
-                    ? "房间已锁定：房间大小、工位块位置/增删、地板格线色都不能改；工位内容仍可编辑、Ctrl 交换照常。点「已锁」解锁。"
-                    : "锁上后房间大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常。";
+                    ? Loc.T("房间已锁定：房间大小、工位块位置/增删、地板格线色都不能改；工位内容仍可编辑、Ctrl 交换照常。点「已锁」解锁。")
+                    : Loc.T("锁上后房间大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常。");
             }
             finally { _init = false; }
         }
@@ -525,7 +525,7 @@ namespace WorkstationStudio
         {
             _main = main;
             StackPanel body;
-            var card = PanelUi.CardWindow(this, "工位详情", out body);
+            var card = PanelUi.CardWindow(this, Loc.T("工位详情"), out body);
             this.Content = card;
             this.Width = 320;
             PanelUi.ForwardFunctionKeys(this, main);
@@ -539,7 +539,7 @@ namespace WorkstationStudio
 
             _empty = new TextBlock
             {
-                Text = "点房间里的工位格，这里显示它的人名、机型、IP/MAC。",
+                Text = Loc.T("点房间里的工位格，这里显示它的人名、机型、IP/MAC。"),
                 FontSize = 11, Foreground = PanelUi.B(PanelUi.Sub), TextWrapping = TextWrapping.Wrap
             };
             body.Children.Add(_empty);
@@ -547,41 +547,41 @@ namespace WorkstationStudio
             _form = new StackPanel { Visibility = Visibility.Collapsed };
             body.Children.Add(_form);
 
-            _form.Children.Add(PanelUi.Label("人名"));
+            _form.Children.Add(PanelUi.Label(Loc.T("人名")));
             _name = PanelUi.Box(""); _name.TextChanged += Field; _form.Children.Add(_name);
-            _form.Children.Add(PanelUi.Label("网线口号"));
+            _form.Children.Add(PanelUi.Label(Loc.T("网线口号")));
             _port = PanelUi.Box(""); _port.TextChanged += Field; _form.Children.Add(_port);
-            _form.Children.Add(PanelUi.Label("主机型号（空格分开，最多 4 个）"));
+            _form.Children.Add(PanelUi.Label(Loc.T("主机型号（空格分开，最多 4 个）")));
             _computer = PanelUi.Box(""); _computer.TextChanged += Field; _form.Children.Add(_computer);
-            _form.Children.Add(PanelUi.Label("显示器型号"));
+            _form.Children.Add(PanelUi.Label(Loc.T("显示器型号")));
             _monitor = PanelUi.Box(""); _monitor.TextChanged += Field; _form.Children.Add(_monitor);
-            _form.Children.Add(PanelUi.Label("工号"));
+            _form.Children.Add(PanelUi.Label(Loc.T("工号")));
             _emp = PanelUi.Box(""); _emp.TextChanged += Field; _form.Children.Add(_emp);
 
-            _dual = new CheckBox { Content = "双网线", Margin = new Thickness(0, 0, 0, 10), Foreground = PanelUi.B(PanelUi.Text) };
+            _dual = new CheckBox { Content = Loc.T("双网线"), Margin = new Thickness(0, 0, 0, 10), Foreground = PanelUi.B(PanelUi.Text) };
             _dual.Click += (s, e) => { if (_bind || _cell == null) return; _cell.Dual = _dual.IsChecked == true; Changed(); };
             _form.Children.Add(_dual);
 
             var mh = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
             mh.Children.Add(new TextBlock
             {
-                Text = "主机详细信息", FontSize = 11, FontWeight = FontWeights.Bold,
+                Text = Loc.T("主机详细信息"), FontSize = 11, FontWeight = FontWeights.Bold,
                 Foreground = PanelUi.B(Color.FromRgb(79, 178, 134)), VerticalAlignment = VerticalAlignment.Center
             });
             _editBtn = new ToggleButton
             {
-                Content = "编辑", Height = 22, Padding = new Thickness(9, 0, 9, 0), FontSize = 11,
+                Content = Loc.T("编辑"), Height = 22, Padding = new Thickness(9, 0, 9, 0), FontSize = 11,
                 Margin = new Thickness(8, 0, 0, 0), Cursor = Cursors.Hand,
                 Background = PanelUi.B(PanelUi.Card), Foreground = PanelUi.B(PanelUi.Text),
                 BorderBrush = PanelUi.B(PanelUi.Line), BorderThickness = new Thickness(1),
-                ToolTip = "点开可改主机名 / IP / MAC / 备注，也能加删主机",
+                ToolTip = Loc.T("点开可改主机名 / IP / MAC / 备注，也能加删主机"),
                 Style = PanelUi.FlatToggle()
             };
             _editBtn.Click += (s, e) => ToggleEdit(_editBtn.IsChecked == true);
             mh.Children.Add(_editBtn);
             _editHint = new TextBlock
             {
-                Text = "只读", FontSize = 10.5, Foreground = PanelUi.B(PanelUi.Sub),
+                Text = Loc.T("只读"), FontSize = 10.5, Foreground = PanelUi.B(PanelUi.Sub),
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0)
             };
             mh.Children.Add(_editHint);
@@ -589,7 +589,7 @@ namespace WorkstationStudio
 
             _machineEmpty = new TextBlock
             {
-                Text = "暂无主机信息。点「编辑」后再点下面的 + 加一台。",
+                Text = Loc.T("暂无主机信息。点「编辑」后再点下面的 + 加一台。"),
                 FontSize = 10.5, Foreground = PanelUi.B(PanelUi.Sub), TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 4), Visibility = Visibility.Collapsed
             };
@@ -611,7 +611,7 @@ namespace WorkstationStudio
                 Background = PanelUi.B(Color.FromRgb(40, 48, 58)),
                 Foreground = PanelUi.B(Color.FromRgb(180, 200, 220)),
                 BorderBrush = PanelUi.B(PanelUi.Line), BorderThickness = new Thickness(1),
-                ToolTip = "加一台机器（备注/IP/MAC 自己填）", Visibility = Visibility.Collapsed
+                ToolTip = Loc.T("加一台机器（备注/IP/MAC 自己填）"), Visibility = Visibility.Collapsed
             };
             _addBtn.Click += (s, e) => AddMachine();
             _form.Children.Add(_addBtn);
@@ -622,7 +622,7 @@ namespace WorkstationStudio
             });
             _delBlockBtn = new Button
             {
-                Content = "删除选中工位块", Height = 28, FontSize = 12, Cursor = Cursors.Hand,
+                Content = Loc.T("删除选中工位块"), Height = 28, FontSize = 12, Cursor = Cursors.Hand,
                 Background = PanelUi.B(Color.FromRgb(110, 42, 42)),
                 Foreground = PanelUi.B(Color.FromRgb(232, 238, 246)),
                 BorderBrush = PanelUi.B(Color.FromRgb(130, 60, 60)), BorderThickness = new Thickness(1)
@@ -657,9 +657,10 @@ namespace WorkstationStudio
                 _empty.Visibility = Visibility.Collapsed;
 
                 int idx = b != null && b.Cells != null ? b.Cells.IndexOf(c) : -1;
-                _title.Text = (b != null ? b.Name : "工位") + (idx >= 0 ? " · 第 " + (idx + 1) + " 格" : "") +
-                              (c.IsLeader ? "（领导位）" : "") + (b != null && b.Locked ? " · 已固定" : "") +
-                              (roomLocked ? " · 房间已锁" : "");
+                _title.Text = (b != null ? b.Name : Loc.T("工位")) +
+                              (idx >= 0 ? Loc.F(" · 第 {0} 格", idx + 1) : "") +
+                              (c.IsLeader ? Loc.T("（领导位）") : "") + (b != null && b.Locked ? Loc.T(" · 已固定") : "") +
+                              (roomLocked ? Loc.T(" · 房间已锁") : "");
 
                 _name.Text = c.Name;
                 _port.Text = c.Port;
@@ -677,8 +678,8 @@ namespace WorkstationStudio
                 // 换格子就回到只读，避免误改
                 _edit = false;
                 _editBtn.IsChecked = false;
-                _editBtn.Content = "编辑";
-                _editHint.Text = "只读";
+                _editBtn.Content = Loc.T("编辑");
+                _editHint.Text = Loc.T("只读");
 
                 RebuildMachines();
                 UpdateDeleteButton();
@@ -695,17 +696,18 @@ namespace WorkstationStudio
         {
             if (_cell == null || _bind) return;
             int idx = _block != null && _block.Cells != null ? _block.Cells.IndexOf(_cell) : -1;
-            _title.Text = (_block != null ? _block.Name : "工位") + (idx >= 0 ? " · 第 " + (idx + 1) + " 格" : "") +
-                          (_cell.IsLeader ? "（领导位）" : "") + (_block != null && _block.Locked ? " · 已固定" : "") +
-                          (_roomLocked ? " · 房间已锁" : "");
+            _title.Text = (_block != null ? _block.Name : Loc.T("工位")) +
+                          (idx >= 0 ? Loc.F(" · 第 {0} 格", idx + 1) : "") +
+                          (_cell.IsLeader ? Loc.T("（领导位）") : "") + (_block != null && _block.Locked ? Loc.T(" · 已固定") : "") +
+                          (_roomLocked ? Loc.T(" · 房间已锁") : "");
         }
 
         private void UpdateDeleteButton()
         {
             bool can = _block != null && !_block.Locked && !_roomLocked;
             _delBlockBtn.IsEnabled = can;
-            _delBlockBtn.Content = _block != null && _block.Locked ? "已固定 · 不能删除"
-                : (_roomLocked ? "房间已锁 · 不能删除" : "删除选中工位块");
+            _delBlockBtn.Content = _block != null && _block.Locked ? Loc.T("已固定 · 不能删除")
+                : (_roomLocked ? Loc.T("房间已锁 · 不能删除") : Loc.T("删除选中工位块"));
         }
 
         private void ToggleEdit(bool on)
@@ -717,8 +719,8 @@ namespace WorkstationStudio
                 _cell.Machines.Add(new MachineInfo());
                 Changed();
             }
-            _editBtn.Content = _edit ? "编辑中" : "编辑";
-            _editHint.Text = _edit ? "可改主机名 / IP / MAC / 备注" : "只读";
+            _editBtn.Content = _edit ? Loc.T("编辑中") : Loc.T("编辑");
+            _editHint.Text = _edit ? Loc.T("可改主机名 / IP / MAC / 备注") : Loc.T("只读");
             RebuildMachines();
         }
 
@@ -779,7 +781,7 @@ namespace WorkstationStudio
             var head = new DockPanel { LastChildFill = true };
             head.Children.Add(new TextBlock
             {
-                Text = "[" + (string.IsNullOrEmpty(m.NetType) ? "主机" : m.NetType + "网") + "]",
+                Text = "[" + Loc.NetLabel(m.NetType) + "]",
                 FontSize = 11, FontWeight = FontWeights.Bold, Foreground = PanelUi.B(PanelUi.Text),
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0)
             });
@@ -792,7 +794,7 @@ namespace WorkstationStudio
                 Background = Brushes.Transparent, BorderThickness = new Thickness(0),
                 Foreground = PanelUi.B(Color.FromRgb(0xE0, 0x6C, 0x6C)), Cursor = Cursors.Hand,
                 Visibility = _edit ? Visibility.Visible : Visibility.Collapsed,
-                ToolTip = "删除这台机器"
+                ToolTip = Loc.T("删除这台机器")
             };
             bool confirm = false;
             var revert = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -805,7 +807,7 @@ namespace WorkstationStudio
             {
                 if (!confirm)
                 {
-                    confirm = true; del.Content = "删?"; del.Width = 28;
+                    confirm = true; del.Content = Loc.T("删?"); del.Width = 28;
                     revert.Stop(); revert.Start();
                     return;
                 }
@@ -827,7 +829,7 @@ namespace WorkstationStudio
                 Background = Brushes.Transparent, Foreground = PanelUi.B(PanelUi.Text),
                 CaretBrush = PanelUi.B(PanelUi.Accent),
                 IsReadOnly = !_edit,
-                ToolTip = "主机名/型号，可改"
+                ToolTip = Loc.T("主机名/型号，可改")
             };
             UiHelp.SelectAllOnDoubleClick(model);
             model.TextChanged += (s, e) =>
@@ -844,7 +846,7 @@ namespace WorkstationStudio
 
             g.Children.Add(MachineLine(1, "IP", m.Ip, delegate (string v) { m.Ip = v; }));
             g.Children.Add(MachineLine(2, "MAC", m.Mac, delegate (string v) { m.Mac = v; }));
-            g.Children.Add(MachineLine(3, "备注", m.Note, delegate (string v) { m.Note = v; }));
+            g.Children.Add(MachineLine(3, Loc.T("备注"), m.Note, delegate (string v) { m.Note = v; }));
 
             // 左下角固态小点：进入「编辑中」就能点（房间锁定只锁布局，不锁内容）
             bool canMark = _edit;
@@ -857,8 +859,8 @@ namespace WorkstationStudio
                     : Color.FromRgb(70, 78, 92)),
                 Opacity = canMark ? 1.0 : 0.4,
                 Cursor = canMark ? Cursors.Hand : Cursors.Arrow,
-                ToolTip = !canMark ? "点上面的「编辑」后才能标固态"
-                                   : (m.IsSolid ? "已标固态（点一下取消）" : "点一下标成固态")
+                ToolTip = !canMark ? Loc.T("点上面的「编辑」后才能标固态")
+                                   : (m.IsSolid ? Loc.T("已标固态（点一下取消）") : Loc.T("点一下标成固态"))
             };
             dot.MouseLeftButtonDown += (s, e) =>
             {
@@ -871,7 +873,7 @@ namespace WorkstationStudio
             foot.Children.Add(dot);
             foot.Children.Add(new TextBlock
             {
-                Text = "固态", FontSize = 9.5, Margin = new Thickness(4, 0, 0, 0),
+                Text = Loc.T("固态"), FontSize = 9.5, Margin = new Thickness(4, 0, 0, 0),
                 Foreground = PanelUi.B(m.IsSolid ? Color.FromRgb(0xFF, 0x9A, 0x94) : PanelUi.Sub),
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -921,7 +923,7 @@ namespace WorkstationStudio
             if (_cell.Machines == null) _cell.Machines = new List<MachineInfo>();
             if (_cell.Machines.Count >= 6)
             {
-                MessageBox.Show("一个工位最多加 6 台机器，够用了吧。", "提示");
+                MessageBox.Show(Loc.T("一个工位最多加 6 台机器，够用了吧。"), Loc.T("提示"));
                 return;
             }
             _cell.Machines.Add(new MachineInfo());

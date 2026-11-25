@@ -48,14 +48,14 @@ namespace WorkstationStudio
         };
         public static readonly string[] BlockPaletteNames =
         {
-            "雾蓝", "青瓷", "藕紫", "砂金", "陶粉", "豆绿"
+            Loc.T("雾蓝"), Loc.T("青瓷"), Loc.T("藕紫"), Loc.T("砂金"), Loc.T("陶粉"), Loc.T("豆绿")
         };
 
         static ThemePreset()
         {
             All.Add(new ThemePreset
             {
-                Key = "graphite", Name = "石墨夜", Note = "深灰底 · 低亮 · 夜里看最省眼", Light = false,
+                Key = "graphite", Name = Loc.T("石墨夜"), Note = Loc.T("深灰底 · 低亮 · 夜里看最省眼"), Light = false,
                 Floor = "#1E232B", Grid = "#2C333F",
                 CellBg = C("#262D37"), CellBgLeader = C("#302D25"),
                 CellBorder = C("#3B4553"), CellBorderLeader = C("#7A6636"),
@@ -67,7 +67,7 @@ namespace WorkstationStudio
 
             All.Add(new ThemePreset
             {
-                Key = "bamboo", Name = "墨竹夜", Note = "深绿灰底 · 长时间盯屏不累", Light = false,
+                Key = "bamboo", Name = Loc.T("墨竹夜"), Note = Loc.T("深绿灰底 · 长时间盯屏不累"), Light = false,
                 Floor = "#1C2420", Grid = "#2A352F",
                 CellBg = C("#232C27"), CellBgLeader = C("#2F2C24"),
                 CellBorder = C("#38453D"), CellBorderLeader = C("#77653C"),
@@ -79,7 +79,7 @@ namespace WorkstationStudio
 
             All.Add(new ThemePreset
             {
-                Key = "paper", Name = "宣纸米", Note = "暖米底 · 像纸一样柔和", Light = true,
+                Key = "paper", Name = Loc.T("宣纸米"), Note = Loc.T("暖米底 · 像纸一样柔和"), Light = true,
                 Floor = "#F1EADC", Grid = "#DCCFBB",
                 CellBg = C("#FBF6ED"), CellBgLeader = C("#FBF0D9"),
                 CellBorder = C("#D8CBB6"), CellBorderLeader = C("#C6A85C"),
@@ -91,7 +91,7 @@ namespace WorkstationStudio
 
             All.Add(new ThemePreset
             {
-                Key = "green", Name = "护眼绿", Note = "淡豆绿底 · 公认最护眼", Light = true,
+                Key = "green", Name = Loc.T("护眼绿"), Note = Loc.T("淡豆绿底 · 公认最护眼"), Light = true,
                 Floor = "#E6EFE2", Grid = "#CBDCC4",
                 CellBg = C("#F4F9F1"), CellBgLeader = C("#F8F2DC"),
                 CellBorder = C("#CADCC2"), CellBorderLeader = C("#C2A65E"),
@@ -103,7 +103,7 @@ namespace WorkstationStudio
 
             All.Add(new ThemePreset
             {
-                Key = "mist", Name = "雾霭蓝", Note = "冷调浅灰蓝 · 清爽不刺目", Light = true,
+                Key = "mist", Name = Loc.T("雾霭蓝"), Note = Loc.T("冷调浅灰蓝 · 清爽不刺目"), Light = true,
                 Floor = "#E7ECF2", Grid = "#CFD8E3",
                 CellBg = C("#F6F8FB"), CellBgLeader = C("#FAF3E4"),
                 CellBorder = C("#CDD7E2"), CellBorderLeader = C("#C0A96E"),
@@ -115,7 +115,7 @@ namespace WorkstationStudio
 
             All.Add(new ThemePreset
             {
-                Key = "lilac", Name = "紫金", Note = "淡紫底 · 领导位描金", Light = true,
+                Key = "lilac", Name = Loc.T("紫金"), Note = Loc.T("淡紫底 · 领导位描金"), Light = true,
                 Floor = "#ECE7F1", Grid = "#D6CBE0",
                 CellBg = C("#F8F5FB"), CellBgLeader = C("#FAF0DC"),
                 CellBorder = C("#D6CBE0"), CellBorderLeader = C("#C9A94F"),
@@ -224,7 +224,7 @@ namespace WorkstationStudio
             left.Children.Add(img);
             left.Children.Add(new TextBlock
             {
-                Text = "圆盘取色 · 外圈更艳 中心更灰", FontSize = 9.5,
+                Text = Loc.T("圆盘取色 · 外圈更艳 中心更灰"), FontSize = 9.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
                 HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0)
             });
@@ -247,7 +247,7 @@ namespace WorkstationStudio
             right.Children.Add(_hexText);
             right.Children.Add(new TextBlock
             {
-                Text = "明度", FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+                Text = Loc.T("明度"), FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
             });
             _valSlider = new Slider
             {
@@ -258,7 +258,7 @@ namespace WorkstationStudio
             right.Children.Add(_valSlider);
             var use = new Button
             {
-                Content = "用这个色", Height = 26, Margin = new Thickness(0, 8, 0, 0), FontSize = 11.5,
+                Content = Loc.T("用这个色"), Height = 26, Margin = new Thickness(0, 8, 0, 0), FontSize = 11.5,
                 Cursor = Cursors.Hand,
                 Background = new SolidColorBrush(Color.FromRgb(46, 110, 142)),
                 Foreground = Brushes.White,
@@ -336,7 +336,7 @@ namespace WorkstationStudio
 
         public ThemeWindow(string currentKey)
         {
-            Title = "房间配色";
+            Title = Loc.T("房间配色");
             Width = 466; SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
@@ -354,7 +354,7 @@ namespace WorkstationStudio
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
             head.Children.Add(new TextBlock
             {
-                Text = "选一套配色", FontSize = 15, FontWeight = FontWeights.Bold,
+                Text = Loc.T("选一套配色"), FontSize = 15, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242))
             });
             var close = new Button
@@ -370,7 +370,7 @@ namespace WorkstationStudio
             sp.Children.Add(head);
             sp.Children.Add(new TextBlock
             {
-                Text = "地板、格线、工位格底色一起换；机型文字颜色不跟着变，只在底部机器统计面板里设。",
+                Text = Loc.T("地板、格线、工位格底色一起换；机型文字颜色不跟着变，只在底部机器统计面板里设。"),
                 FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
                 Margin = new Thickness(0, 0, 0, 12), TextWrapping = TextWrapping.Wrap
             });
@@ -431,7 +431,7 @@ namespace WorkstationStudio
             var txt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             txt.Children.Add(new TextBlock
             {
-                Text = t.Name + (isCurrent ? "   ✓ 当前" : ""),
+                Text = t.Name + (isCurrent ? Loc.T("   ✓ 当前") : ""),
                 FontSize = 14, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(232, 238, 246))
             });
@@ -483,7 +483,7 @@ namespace WorkstationStudio
 
         public ColorPickWindow(string current)
         {
-            Title = "选颜色";
+            Title = Loc.T("选颜色");
             Width = 386; SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
@@ -500,7 +500,7 @@ namespace WorkstationStudio
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = "选一个颜色", FontSize = 14, FontWeight = FontWeights.Bold,
+                Text = Loc.T("选一个颜色"), FontSize = 14, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)), Margin = new Thickness(0, 0, 0, 8)
             });
 
@@ -535,7 +535,7 @@ namespace WorkstationStudio
             // 并列圆饼色轮：自定取色
             sp.Children.Add(new TextBlock
             {
-                Text = "或自定颜色", FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
+                Text = Loc.T("或自定颜色"), FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
                 Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
             });
             var wheel = new ColorWheel(current);
@@ -544,7 +544,7 @@ namespace WorkstationStudio
 
             var cancel = new Button
             {
-                Content = "取消", Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
+                Content = Loc.T("取消"), Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
                 Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 6, 0, 0),
                 Background = new SolidColorBrush(Color.FromRgb(38, 45, 55)),
                 Foreground = new SolidColorBrush(Color.FromRgb(210, 218, 228)),
@@ -586,7 +586,7 @@ namespace WorkstationStudio
 
         public ModelColorWindow(string model, string current)
         {
-            Title = "机型颜色";
+            Title = Loc.T("机型颜色");
             Width = 400; SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ResizeMode = ResizeMode.NoResize;
@@ -603,12 +603,12 @@ namespace WorkstationStudio
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = "机型「" + model + "」的文字颜色", FontSize = 14, FontWeight = FontWeights.Bold,
+                Text = Loc.F("机型「{0}」的文字颜色", model), FontSize = 14, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)), Margin = new Thickness(0, 0, 0, 3)
             });
             sp.Children.Add(new TextBlock
             {
-                Text = "只改这个机型在工位格里的字色，房间配色不会覆盖它。",
+                Text = Loc.T("只改这个机型在工位格里的字色，房间配色不会覆盖它。"),
                 FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
                 Margin = new Thickness(0, 0, 0, 10)
             });
@@ -644,7 +644,7 @@ namespace WorkstationStudio
             // 并列圆饼色轮：自定取色
             sp.Children.Add(new TextBlock
             {
-                Text = "或自定颜色", FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
+                Text = Loc.T("或自定颜色"), FontSize = 11, Margin = new Thickness(0, 8, 0, 4),
                 Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
             });
             var wheel = new ColorWheel(current);
@@ -653,7 +653,7 @@ namespace WorkstationStudio
 
             var cancel = new Button
             {
-                Content = "取消", Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
+                Content = Loc.T("取消"), Height = 28, HorizontalAlignment = HorizontalAlignment.Right,
                 Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 6, 0, 0),
                 Background = new SolidColorBrush(Color.FromRgb(38, 45, 55)),
                 Foreground = new SolidColorBrush(Color.FromRgb(210, 218, 228)),

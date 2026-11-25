@@ -20,15 +20,14 @@ namespace WorkstationStudio
         public string Name { get { return T.Name; } }
         public string ShapeText
         {
-            get { return T.Rows + "×" + T.Cols + " · " + T.CellCount + " 格"; }
+            get { return Loc.F("{0}×{1} · {2} 格", T.Rows, T.Cols, T.CellCount); }
         }
         public string LeaderText
         {
             get
             {
                 if (!T.HasLeader) return "";
-                if (T.LeaderPos == 0) return "领导位 " + (T.LeaderVertical ? "竖·单独" : "横·单独");
-                return "领导位 " + (T.LeaderVertical ? "竖·" + (T.LeaderPos == 1 ? "左" : "右") : "横·带员工");
+                return MainWindow.LeaderLabel(T.LeaderVertical, T.LeaderPos);
             }
         }
     }
@@ -110,12 +109,26 @@ namespace WorkstationStudio
             catch (Exception ex)
             {
                 App.Log("CTOR EX: " + ex);
-                MessageBox.Show("初始化失败: " + ex.Message + "\n\n" + ex.StackTrace, "启动错误");
+                MessageBox.Show(Loc.F("初始化失败: {0}\n\n{1}", ex.Message, ex.StackTrace), Loc.T("启动错误"));
                 throw;
             }
         }
 
         internal WorkCellData SelCell { get { return _selCell; } }
+
+        // 老版本把存档放在 exe 旁边；新版本统一到 文档\Zogrid\zogrid.json。
+        // 目标不存在时把老存档拷一份过来，旧文件保留不动（想回退也不影响）。
+        private static void MigrateLegacySave()
+        {
+            try
+            {
+                Paths.EnsureDataDir();
+                if (System.IO.File.Exists(Paths.SaveFile)) return;
+                if (System.IO.File.Exists(Paths.LegacySaveFile))
+                    System.IO.File.Copy(Paths.LegacySaveFile, Paths.SaveFile, false);
+            }
+            catch (Exception ex) { App.Log("MIGRATE SAVE FAIL: " + ex.Message); }
+        }
 
         private void InitCore()
         {
@@ -124,13 +137,15 @@ namespace WorkstationStudio
 
             _app = new AppData();
             _machines = new Dictionary<string, List<MachineInfo>>(StringComparer.OrdinalIgnoreCase);
-            _curSavePath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "工位存档.json");
+            // 存档统一放到 文档\Zogrid\zogrid.json；第一次运行把 exe 同目录的老存档搬过来
+            MigrateLegacySave();
+            _curSavePath = Paths.SaveFile;
 
             _roomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
             _roomTimer.Tick += (s, e) => { _roomTimer.Stop(); ApplyRoomSettings(); };
 
             _saveArmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-            _saveArmTimer.Tick += (s, e) => { DisarmSave(); Status("存档确认已超时，未写入文件"); };
+            _saveArmTimer.Tick += (s, e) => { DisarmSave(); Status(Loc.T("存档确认已超时，未写入文件")); };
 
             SeedLibrary();
             NewRoom(true);
@@ -141,7 +156,7 @@ namespace WorkstationStudio
             RebuildModelColors();
             RedrawCanvas();
             UpdateSavePathText();
-            Status("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · 中键拖动画布 · Ctrl 拖动格子互换");
+            Status(Loc.T("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · 中键拖动画布 · Ctrl 拖动格子互换"));
 
 
             canvasScroll.PreviewMouseDown += CanvasScroll_PreviewMouseDown;
@@ -184,7 +199,7 @@ namespace WorkstationStudio
                         ShowRoomPanel();
                         if (_roomPanel != null) _roomPanel.PulseNewRoom();
                         RequestFit();
-                        Status("没找到已有配置，已新建「" + (_room != null ? _room.Name : "房间") + "」。填好房间名后按「新建房间」，或直接从左侧工位库拖工位进来");
+                        Status(Loc.F("没找到已有配置，已新建「{0}」。填好房间名后按「新建房间」，或直接从左侧工位库拖工位进来", _room != null ? _room.Name : Loc.T("房间")));
                     }), DispatcherPriority.ApplicationIdle);
                 }
             };
@@ -193,11 +208,11 @@ namespace WorkstationStudio
 
         private void SeedLibrary()
         {
-            _app.Library.Add(new BlockTemplate { Name = "双人工位", Rows = 2, Cols = 2, Color = ThemePreset.BlockPalette[0] });
-            _app.Library.Add(new BlockTemplate { Name = "三人工位", Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[1] });
+            _app.Library.Add(new BlockTemplate { Name = Loc.T("双人工位"), Rows = 2, Cols = 2, Color = ThemePreset.BlockPalette[0] });
+            _app.Library.Add(new BlockTemplate { Name = Loc.T("三人工位"), Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[1] });
             _app.Library.Add(new BlockTemplate
             {
-                Name = "带领导位", Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[2],
+                Name = Loc.T("带领导位"), Rows = 2, Cols = 3, Color = ThemePreset.BlockPalette[2],
                 HasLeader = true, LeaderVertical = true, LeaderPos = 1
             });
         }
@@ -206,16 +221,21 @@ namespace WorkstationStudio
         private string NextRoomName()
         {
             int max = 0;
+            // 中英文房间名（「房间3」/「Room 3」）都要能累计编号
+            string pfx = Loc.T("房间");
+            var rx = new System.Text.RegularExpressions.Regex(
+                "^(?:" + System.Text.RegularExpressions.Regex.Escape("房间") + "|" +
+                System.Text.RegularExpressions.Regex.Escape(pfx) + @")(\d+)$");
             foreach (var r in _app.Rooms)
             {
-                var m = System.Text.RegularExpressions.Regex.Match(r.Name ?? "", @"^房间(\d+)$");
+                var m = rx.Match(r.Name ?? "");
                 if (m.Success)
                 {
                     int n;
                     if (int.TryParse(m.Groups[1].Value, out n) && n > max) max = n;
                 }
             }
-            return "房间" + (max + 1);
+            return Loc.T("房间") + (max + 1);
         }
 
         // 新建时用户自己填了名字：和已有房间重名就往后加（2）（3）……
@@ -264,7 +284,7 @@ namespace WorkstationStudio
             if (!silent)
             {
                 RefreshRoomCombo();
-                Status("已新建 " + _room.Name);
+                Status(Loc.T("已新建 ") + _room.Name);
                 RequestFit();
             }
         }
@@ -276,7 +296,7 @@ namespace WorkstationStudio
             try
             {
                 _app = Storage.Load(_curSavePath);
-                if (_app.Rooms == null || _app.Rooms.Count == 0) throw new Exception("空存档");
+                if (_app.Rooms == null || _app.Rooms.Count == 0) throw new Exception(Loc.T("空存档"));
                 if (_app.Library == null) _app.Library = new List<BlockTemplate>();
                 Storage.Migrate(_app);
                 ClearPendingRoomSettings();
@@ -285,20 +305,20 @@ namespace WorkstationStudio
                 RefreshRoomCombo();
                 RefreshLibrary();
                 RedrawCanvas();
-                Status("已读取上次存档");
+                Status(Loc.T("已读取上次存档"));
                 return true;
             }
             catch (Exception ex)
             {
                 App.Log("LOAD EX: " + ex);
-                Status("上次存档读取失败（已新建房间）: " + ex.Message);
+                Status(Loc.T("上次存档读取失败（已新建房间）: ") + ex.Message);
                 return false;
             }
         }
 
         private void UpdateSavePathText()
         {
-            savePathText.Text = "存档: " + _curSavePath;
+            savePathText.Text = Loc.T("存档: ") + _curSavePath;
             savePathText.ToolTip = _curSavePath;
         }
 
@@ -318,7 +338,7 @@ namespace WorkstationStudio
         private void UpdateSwatches()
         {
             if (_room == null) return;
-            if (btnTheme != null) btnTheme.ToolTip = "当前配色：" + ThemePreset.Current.Name + "（点开换 6 套之一）";
+            if (btnTheme != null) btnTheme.ToolTip = Loc.F("当前配色：{0}（点开换 6 套之一）", ThemePreset.Current.Name);
         }
 
         // 任何房间级变化后，两个浮层都跟着刷新
@@ -351,31 +371,31 @@ namespace WorkstationStudio
             ThemePreset.Current = t;
             UpdateSwatches();
             RedrawCanvas();
-            Status("配色已换成「" + t.Name + "」");
+            Status(Loc.F("配色已换成「{0}」", t.Name));
         }
 
         internal void PickFloorColor()
         {
             if (_room == null) return;
-            if (RoomLocked) { Status("房间已锁定，改不了地板色（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，改不了地板色（F2 里解锁）")); return; }
             string hex = ColorPickWindow.Pick(this, _room.FloorColor);
             if (string.IsNullOrEmpty(hex)) return;
             _room.FloorColor = hex;
             UpdateSwatches();
             RedrawCanvas();
-            Status("地板色 → " + hex);
+            Status(Loc.T("地板色 → ") + hex);
         }
 
         internal void PickGridColor()
         {
             if (_room == null) return;
-            if (RoomLocked) { Status("房间已锁定，改不了格线色（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，改不了格线色（F2 里解锁）")); return; }
             string hex = ColorPickWindow.Pick(this, _room.GridColor);
             if (string.IsNullOrEmpty(hex)) return;
             _room.GridColor = hex;
             UpdateSwatches();
             RedrawCanvas();
-            Status("格线色 → " + hex);
+            Status(Loc.T("格线色 → ") + hex);
         }
 
         // 打印当前房间的地板布局（黑白线稿，系统打印机）
@@ -385,7 +405,7 @@ namespace WorkstationStudio
             try
             {
                 RoomPrinter.Print(this, _room);
-                Status("已发送到打印机：房间「" + _room.Name + "」布局图");
+                Status(Loc.F("已发送到打印机：房间「{0}」布局图", _room.Name));
             }
             finally
             {
@@ -412,7 +432,7 @@ namespace WorkstationStudio
             ApplyRoomFieldsFromData();
             RedrawCanvas();
             RequestFit();
-            Status("已切换到「" + r.Name + "」" + (r.Locked ? "（已锁定）" : ""));
+            Status(r.Locked ? Loc.F("已切换到「{0}」（已锁定）", r.Name) : Loc.F("已切换到「{0}」", r.Name));
         }
 
         internal void NewRoomFromPanel() { NewRoom(false); }
@@ -424,11 +444,11 @@ namespace WorkstationStudio
             if (_room == null) return false;
             if (RoomLocked) return false;
             string want = (newName ?? "").Trim();
-            if (want.Length == 0) { Status("房间名不能为空"); return false; }
+            if (want.Length == 0) { Status(Loc.T("房间名不能为空")); return false; }
             if (want == (_room.Name ?? "").Trim()) return true;
             if (RoomNameExists(want, _room))
             {
-                Status("已经有叫「" + want + "」的房间了，换个名字");
+                Status(Loc.F("已经有叫「{0}」的房间了，换个名字", want));
                 return false;
             }
             string old = _room.Name;
@@ -436,7 +456,7 @@ namespace WorkstationStudio
             RefreshRoomCombo();
             RefreshPanels();
             RedrawCanvas();
-            Status("房间「" + old + "」已改名为「" + want + "」");
+            Status(Loc.F("房间「{0}」已改名为「{1}」", old, want));
             return true;
         }
         internal void DeleteCurrentRoom() { DoDeleteRoom(); }
@@ -448,7 +468,7 @@ namespace WorkstationStudio
             UpdateSwatches();
             RefreshPanels();
             RedrawCanvas();
-            Status(locked ? "房间已锁定：大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常" : "房间已解锁，可以编辑了");
+            Status(locked ? Loc.T("房间已锁定：大小不能改、工位不能移动、地板格线色锁定；工位内容仍可编辑、Ctrl 交换照常") : Loc.T("房间已解锁，可以编辑了"));
         }
 
         private void BtnNewRoom_Click(object sender, RoutedEventArgs e) { NewRoom(false); }
@@ -459,29 +479,29 @@ namespace WorkstationStudio
             if (_room == null) return;
             if (RoomLocked)
             {
-                MessageBox.Show("房间「" + _room.Name + "」已锁定，不能删除。\n请先在房间属性里点「已锁」解锁。",
-                    "房间已锁定", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Loc.F("房间「{0}」已锁定，不能删除。\n请先在房间属性里点「已锁」解锁。", _room.Name),
+                    Loc.T("房间已锁定"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             if (_app.Rooms.Count <= 1)
             {
-                MessageBox.Show("至少要保留一个房间，删不了最后一个。", "不能删除",
+                MessageBox.Show(Loc.T("至少要保留一个房间，删不了最后一个。"), Loc.T("不能删除"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             int cells = 0;
             foreach (var b in _room.Blocks) cells += b.Cells != null ? b.Cells.Count : 0;
 
-            if (MessageBox.Show("要删除整个房间「" + _room.Name + "」？\n房间里有 " + _room.Blocks.Count +
-                                " 个工位块、" + cells + " 个工位格，都会一起删掉。\n\n第 1 次确认，继续吗？",
-                    "删除房间（1/2）", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            if (MessageBox.Show(Loc.F("要删除整个房间「{0}」？\n房间里有 {1} 个工位块、{2} 个工位格，都会一起删掉。\n\n第 1 次确认，继续吗？",
+                                _room.Name, _room.Blocks.Count, cells),
+                    Loc.T("删除房间（1/2）"), MessageBoxButton.YesNo, MessageBoxImage.Warning,
                     MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
-            if (MessageBox.Show("再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「" +
-                                _room.Name + "」？", "删除房间（2/2）", MessageBoxButton.YesNo,
+            if (MessageBox.Show(Loc.F("再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「{0}」？", _room.Name),
+                    Loc.T("删除房间（2/2）"), MessageBoxButton.YesNo,
                     MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
-                Status("已取消删除房间");
+                Status(Loc.T("已取消删除房间"));
                 return;
             }
 
@@ -498,7 +518,7 @@ namespace WorkstationStudio
             RefreshRoomCombo();
             RedrawCanvas();
             RequestFit();
-            Status("已删除房间，当前切换为「" + _room.Name + "」");
+            Status(Loc.F("已删除房间，当前切换为「{0}」", _room.Name));
         }
 
         // ---------- 房间尺寸（浮层里改，防抖） ----------
@@ -535,7 +555,7 @@ namespace WorkstationStudio
             if (!changed) return;
             ClampAllBlocks();
             RedrawCanvas();
-            Status("房间大小 " + _room.Cols + "×" + _room.Rows);
+            Status(Loc.F("房间大小 {0}×{1}", _room.Cols, _room.Rows));
         }
 
         private void ClampAllBlocks()
@@ -708,6 +728,67 @@ namespace WorkstationStudio
                 w.ShowDialog();
             }
             catch (Exception ex) { App.Log("ABOUT EX: " + ex); }
+        }
+
+        // ---------- 语言切换 ----------
+        private void BtnLang_Click(object sender, RoutedEventArgs e)
+        {
+            BuildLangMenu();
+            popLang.IsOpen = true;
+        }
+
+        private void BuildLangMenu()
+        {
+            if (langHost == null) return;
+            langHost.Children.Clear();
+
+            for (int i = 0; i < Loc.Languages.Length; i++)
+            {
+                string code = Loc.Languages[i][0];
+                string label = Loc.Languages[i][1];
+                bool cur = code == Loc.Lang;
+
+                var b = new Button
+                {
+                    Content = (cur ? "✓  " : "     ") + label,
+                    Height = 30, FontSize = 12.5, Cursor = Cursors.Hand,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Foreground = new SolidColorBrush(cur ? Color.FromRgb(0xFF, 0x6F, 0xB9) : Color.FromRgb(0xE6, 0xEB, 0xF2))
+                };
+                var st = TryFindResource("MenuBtn") as Style;
+                if (st != null) b.Style = st;
+
+                string cap = code;
+                b.Click += (s2, e2) => { popLang.IsOpen = false; SwitchLanguage(cap); };
+                langHost.Children.Add(b);
+            }
+        }
+
+        // 换语言要重建整个界面：先把当前改动落盘，再用新语言重新启动自己
+        private void SwitchLanguage(string code)
+        {
+            if (string.IsNullOrEmpty(code) || code == Loc.Lang) return;
+
+            try
+            {
+                if (_room != null && _app != null) Storage.Save(_curSavePath, _app);
+            }
+            catch (Exception ex) { App.Log("SAVE BEFORE RELANG: " + ex.Message); }
+
+            Loc.Lang = code;
+            Loc.Save();
+
+            try
+            {
+                string exe = System.Reflection.Assembly.GetEntryAssembly().Location;
+                System.Diagnostics.Process.Start(exe);
+            }
+            catch (Exception ex) { App.Log("RESTART FAIL: " + ex.Message); }
+
+            Application.Current.Shutdown();
         }
 
         private void CenterView()
@@ -917,7 +998,7 @@ namespace WorkstationStudio
             if (e == null) { e = new ModelColorEntry { Model = model }; _app.ModelColors.Add(e); }
             e.Color = hex;
             RedrawCanvas();
-            Status("机型「" + model + "」的字色 → " + hex);
+            Status(Loc.F("机型「{0}」的字色 → {1}", model, hex));
         }
 
         private void PickModelColor(string model)
@@ -960,13 +1041,13 @@ namespace WorkstationStudio
             int machines = 0, idleSum = 0;
             foreach (var kv in total) machines += kv.Value;
             foreach (var kv in idle) idleSum += kv.Value;
-            statsSummary.Text = total.Count + " 种机型 · " + machines + " 台机器 · " + idleSum + " 台空闲";
+            statsSummary.Text = Loc.F("{0} 种机型 · {1} 台机器 · {2} 台空闲", total.Count, machines, idleSum);
 
             if (total.Count == 0)
             {
                 statsHost.Children.Add(new TextBlock
                 {
-                    Text = "暂无机器数据 —— 在工位「主机型号」里写了型号就会自动统计。",
+                    Text = Loc.T("暂无机器数据 —— 在工位「主机型号」里写了型号就会自动统计。"),
                     FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 6, 0, 0)
                 });
@@ -1014,7 +1095,7 @@ namespace WorkstationStudio
                 Background = new SolidColorBrush(string.IsNullOrEmpty(hex) ? Color.FromRgb(41, 128, 185) : SafeColor(hex, Color.FromRgb(41, 128, 185))),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(90, 100, 116)), BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "点这里改这个机型的字色"
+                ToolTip = Loc.T("点这里改这个机型的字色")
             };
             swatch.MouseLeftButtonDown += (s, e) => { e.Handled = true; PickModelColor(model); };
             head.Children.Add(swatch);
@@ -1026,7 +1107,7 @@ namespace WorkstationStudio
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand,
-                ToolTip = "点一下高亮这个机型的所有工位（再点取消）"
+                ToolTip = Loc.T("点一下高亮这个机型的所有工位（再点取消）")
             };
             nameTb.MouseLeftButtonDown += (s, e) => { e.Handled = true; ToggleModelHighlight(model); };
             head.Children.Add(nameTb);
@@ -1035,7 +1116,7 @@ namespace WorkstationStudio
             var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
             line.Children.Add(new TextBlock
             {
-                Text = "总数 ", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
+                Text = Loc.T("总数 "), FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176))
             });
             line.Children.Add(new TextBlock
             {
@@ -1044,11 +1125,11 @@ namespace WorkstationStudio
             });
             var idleTb = new TextBlock
             {
-                Text = "空闲 " + idleCount, FontSize = 10.5, Margin = new Thickness(9, 0, 0, 0),
+                Text = Loc.T("空闲 ") + idleCount, FontSize = 10.5, Margin = new Thickness(9, 0, 0, 0),
                 Foreground = new SolidColorBrush(idleCount > 0
                     ? Color.FromRgb(46, 204, 113) : Color.FromRgb(120, 132, 146)),
                 Cursor = idleCount > 0 ? Cursors.Hand : Cursors.Arrow,
-                ToolTip = idleCount > 0 ? "点一下高亮这个机型的空闲工位（再点取消）" : "没有空闲机位"
+                ToolTip = idleCount > 0 ? Loc.T("点一下高亮这个机型的空闲工位（再点取消）") : Loc.T("没有空闲机位")
             };
             if (idleCount > 0)
                 idleTb.MouseLeftButtonDown += (s, e) => { e.Handled = true; ToggleIdleModel(model); };
@@ -1074,7 +1155,7 @@ namespace WorkstationStudio
             }
             RefreshModelStats();
             RedrawCanvas();
-            Status(_idleModel == null ? "已取消空闲高亮" : "高亮「" + _idleModel + "」的空闲工位（再点一次取消）");
+            Status(_idleModel == null ? Loc.T("已取消空闲高亮") : Loc.F("高亮「{0}」的空闲工位（再点一次取消）", _idleModel));
         }
 
         // 点机器名：高亮所有含该型号的工位（有人/无人都亮），和搜索一个道理
@@ -1092,7 +1173,7 @@ namespace WorkstationStudio
             }
             RefreshModelStats();
             RedrawCanvas();
-            Status(_hlModel == null ? "已取消机型高亮" : "高亮「" + _hlModel + "」的所有工位（再点一次取消）");
+            Status(_hlModel == null ? Loc.T("已取消机型高亮") : Loc.F("高亮「{0}」的所有工位（再点一次取消）", _hlModel));
         }
 
         // 只清搜索那一路高亮（不打状态栏、不重画，交给调用方统一收尾）
@@ -1175,7 +1256,7 @@ namespace WorkstationStudio
             if (_hits.Count == 0)
             {
                 if (searchPopup != null) searchPopup.IsOpen = false;
-                Status("没找到「" + q + "」");
+                Status(Loc.F("没找到「{0}」", q));
                 return;
             }
             _hitIdx = (_hitIdx + 1) % _hits.Count;
@@ -1189,9 +1270,8 @@ namespace WorkstationStudio
             var hit = _hits[_hitIdx];
             SelectCell(hit.Key, hit.Value);
             if (center) CenterOnCell(hit.Key, hit.Value);
-            Status("命中 " + (_hitIdx + 1) + " / " + _hits.Count + " · " +
-                   (string.IsNullOrEmpty(hit.Value.Name) ? "空格位" : hit.Value.Name) +
-                   "（↑↓ 或再点搜索换一个）");
+            Status(Loc.F("命中 {0} / {1} · {2}（↑↓ 或再点搜索换一个）", _hitIdx + 1, _hits.Count,
+                   string.IsNullOrEmpty(hit.Value.Name) ? Loc.T("空格位") : hit.Value.Name));
             ShowSearchResults();
         }
 
@@ -1202,7 +1282,7 @@ namespace WorkstationStudio
             searchResultsHost.Children.Clear();
             if (_hits.Count == 0) { searchPopup.IsOpen = false; return; }
 
-            searchPopHint.Text = "找到 " + _hits.Count + " 个 · 点一行跳过去（↑↓ 也能换）";
+            searchPopHint.Text = Loc.F("找到 {0} 个 · 点一行跳过去（↑↓ 也能换）", _hits.Count);
 
             for (int i = 0; i < _hits.Count; i++)
             {
@@ -1235,7 +1315,7 @@ namespace WorkstationStudio
                 var line1 = new StackPanel { Orientation = Orientation.Horizontal };
                 line1.Children.Add(new TextBlock
                 {
-                    Text = string.IsNullOrEmpty(c.Name) ? "(空位)" : c.Name,
+                    Text = string.IsNullOrEmpty(c.Name) ? Loc.T("(空位)") : c.Name,
                     FontSize = 12, FontWeight = FontWeights.Bold,
                     Foreground = new SolidColorBrush(Color.FromRgb(236, 241, 248))
                 });
@@ -1248,20 +1328,20 @@ namespace WorkstationStudio
                 if (dual)
                     line1.Children.Add(new TextBlock
                     {
-                        Text = " 双网", FontSize = 10, FontWeight = FontWeights.Bold,
+                        Text = Loc.T(" 双网"), FontSize = 10, FontWeight = FontWeights.Bold,
                         Foreground = new SolidColorBrush(Color.FromRgb(30, 215, 106)),
                         VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1)
                     });
                 sp.Children.Add(line1);
 
                 string detail = "";
-                if (!string.IsNullOrEmpty(c.Port)) detail += "网线 " + c.Port;
+                if (!string.IsNullOrEmpty(c.Port)) detail += Loc.T("网线 ") + c.Port;
                 string comp = ComputerUtil.Display(c.Computer);
-                if (comp.Length > 0) detail += (detail.Length > 0 ? " · " : "") + "机器 " + comp;
-                if (!string.IsNullOrEmpty(c.EmployeeId)) detail += (detail.Length > 0 ? " · " : "") + "工号 " + c.EmployeeId;
+                if (comp.Length > 0) detail += (detail.Length > 0 ? " · " : "") + Loc.F("机器 {0}", comp);
+                if (!string.IsNullOrEmpty(c.EmployeeId)) detail += (detail.Length > 0 ? " · " : "") + Loc.F("工号 {0}", c.EmployeeId);
                 sp.Children.Add(new TextBlock
                 {
-                    Text = detail.Length > 0 ? detail : "（该格没有填写内容）",
+                    Text = detail.Length > 0 ? detail : Loc.T("（该格没有填写内容）"),
                     FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(158, 172, 188)),
                     Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis
                 });
@@ -1301,15 +1381,15 @@ namespace WorkstationStudio
         {
             if (b == null) return "";
             int idx = b.Cells != null ? b.Cells.IndexOf(c) : -1;
-            string name = string.IsNullOrEmpty(b.Name) ? "工位块" : b.Name;
+            string name = string.IsNullOrEmpty(b.Name) ? Loc.T("工位块") : b.Name;
             foreach (var slot in b.Layout())
             {
                 if (!ReferenceEquals(slot.Cell, c)) continue;
                 int col = b.Col / SUB + slot.Col + 1;
                 int row = b.Row / SUB + slot.Row + 1;
-                return name + " 第" + col + "列" + row + "行";
+                return Loc.F("{0} 第{1}列{2}行", name, col, row);
             }
-            return name + (idx >= 0 ? " 第" + (idx + 1) + "格" : "");
+            return idx >= 0 ? Loc.F("{0} 第{1}格", name, idx + 1) : name;
         }
 
         private void RebuildHits(string q)
@@ -1353,7 +1433,7 @@ namespace WorkstationStudio
             _hitIdx = -1;
             _hitQuery = "";
             _flashSet.Clear();
-            if (had) { RedrawCanvas(); Status("已清空搜索，取消闪耀"); }
+            if (had) { RedrawCanvas(); Status(Loc.T("已清空搜索，取消闪耀")); }
         }
 
         private void CenterOnCell(BlockInstance b, WorkCellData c)
@@ -1524,7 +1604,7 @@ namespace WorkstationStudio
             _app.Library.Insert(to, vm.T);
             RefreshLibrary();
             libList.SelectedIndex = to;
-            Status("工位库顺序已调整：第 " + (to + 1) + " 位 · " + vm.T.Name);
+            Status(Loc.F("工位库顺序已调整：第 {0} 位 · {1}", to + 1, vm.T.Name));
         }
 
         private void StartLibDragOut()
@@ -1583,8 +1663,8 @@ namespace WorkstationStudio
         {
             bool has = chkLeader.IsChecked == true;
             leaderRow.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
-            btnLeaderDir.Content = _libLeaderVertical ? "竖" : "横";
-            btnLeaderPos.Content = _libLeaderPos == 0 ? "单独" : (_libLeaderPos == 1 ? "左" : "右");
+            btnLeaderDir.Content = _libLeaderVertical ? Loc.T("竖") : Loc.T("横");
+            btnLeaderPos.Content = _libLeaderPos == 0 ? Loc.T("单独") : (_libLeaderPos == 1 ? Loc.T("左") : Loc.T("右"));
         }
 
         // 排 / 列 的锁定规则
@@ -1631,6 +1711,14 @@ namespace WorkstationStudio
             }
         }
 
+        // 领导位描述：竖/横 × 单独/左/右，六种写法各自成句，翻译才通顺
+        internal static string LeaderLabel(bool vertical, int pos)
+        {
+            if (pos == 0) return Loc.T(vertical ? "领导位 竖·单独" : "领导位 横·单独");
+            if (pos == 1) return Loc.T(vertical ? "领导位 竖·左" : "领导位 横·左");
+            return Loc.T(vertical ? "领导位 竖·右" : "领导位 横·右");
+        }
+
         private void UpdateLibHint()
         {
             int r, c;
@@ -1641,10 +1729,8 @@ namespace WorkstationStudio
             bool has = chkLeader.IsChecked == true;
             int cells = has ? Math.Max(1, r * c - 1) : r * c;
             string lead = "";
-            if (has)
-                lead = " · 领导位 " + (_libLeaderVertical ? "竖" : "横") + "·" +
-                       (_libLeaderPos == 0 ? "单独" : (_libLeaderPos == 1 ? "左" : "右"));
-            libHint.Text = r + " 排 × " + c + " 列 · " + cells + " 个工位" + lead;
+            if (has) lead = " · " + LeaderLabel(_libLeaderVertical, _libLeaderPos);
+            libHint.Text = Loc.F("{0} 排 × {1} 列 · {2} 个工位{3}", r, c, cells, lead);
         }
 
         private bool TryReadLibEditor(out BlockTemplate t)
@@ -1670,17 +1756,17 @@ namespace WorkstationStudio
             }
             if (rows < 1 || rows > 10 || cols < 1 || cols > 10)
             {
-                MessageBox.Show("排、列范围 1~10", "提示");
+                MessageBox.Show(Loc.T("排、列范围 1~10"), Loc.T("提示"));
                 return false;
             }
             if (rows >= 3 && cols >= 3)
             {
-                MessageBox.Show("3×3 不行：中间那个工位的人出不来。\n请把排或列降到 2 以内。", "禁止 3×3");
+                MessageBox.Show(Loc.T("3×3 不行：中间那个工位的人出不来。\n请把排或列降到 2 以内。"), Loc.T("禁止 3×3"));
                 return false;
             }
 
             string name = txtLibName.Text.Trim();
-            if (name.Length == 0) name = "工位块";
+            if (name.Length == 0) name = Loc.T("工位块");
 
             t = new BlockTemplate
             {
@@ -1702,13 +1788,13 @@ namespace WorkstationStudio
             _app.Library.Add(t);
             RefreshLibrary();
             libList.SelectedIndex = _app.Library.Count - 1;
-            Status("已添加第 " + _app.Library.Count + " 种工位块: " + t.Name);
+            Status(Loc.F("已添加第 {0} 种工位块: {1}", _app.Library.Count, t.Name));
         }
 
         private void BtnLibUpdate_Click(object sender, RoutedEventArgs e)
         {
             var vm = SelectedTemplateVm();
-            if (vm == null) { MessageBox.Show("先在上面的列表里选中一个工位块", "提示"); return; }
+            if (vm == null) { MessageBox.Show(Loc.T("先在上面的列表里选中一个工位块"), Loc.T("提示")); return; }
             BlockTemplate edit;
             if (!TryReadLibEditor(out edit)) return;
             var old = vm.T;
@@ -1717,19 +1803,19 @@ namespace WorkstationStudio
             RefreshLibrary();
             for (int i = 0; i < _app.Library.Count; i++)
                 if (ReferenceEquals(_app.Library[i], old)) { libList.SelectedIndex = i; break; }
-            Status("已更新: " + old.Name);
+            Status(Loc.T("已更新: ") + old.Name);
         }
 
         private void BtnLibDel_Click(object sender, RoutedEventArgs e)
         {
             var vm = SelectedTemplateVm();
-            if (vm == null) { MessageBox.Show("先在上面的列表里选中一个工位块", "提示"); return; }
-            if (MessageBox.Show("删除模板「" + vm.T.Name + "」？\n已经放到房间里的工位块不受影响。", "确认",
+            if (vm == null) { MessageBox.Show(Loc.T("先在上面的列表里选中一个工位块"), Loc.T("提示")); return; }
+            if (MessageBox.Show(Loc.F("删除模板「{0}」？\n已经放到房间里的工位块不受影响。", vm.T.Name), Loc.T("确认"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _app.Library.Remove(vm.T);
             RefreshLibrary();
             if (_app.Library.Count > 0) libList.SelectedIndex = 0;
-            Status("已删除模板");
+            Status(Loc.T("已删除模板"));
         }
 
         // ---------- 拖放放置 ----------
@@ -1741,7 +1827,7 @@ namespace WorkstationStudio
 
         private void RoomCanvas_Drop(object sender, DragEventArgs e)
         {
-            if (RoomLocked) { Status("房间已锁定，放不了新工位块（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，放不了新工位块（F2 里解锁）")); return; }
             if (!e.Data.GetDataPresent(typeof(string))) return;
             string id = (string)e.Data.GetData(typeof(string));
             BlockTemplate t = _app.Library.FirstOrDefault(x => x.Id == id);
@@ -1763,7 +1849,7 @@ namespace WorkstationStudio
             _room.Blocks.Add(b);
             RedrawCanvas();
             if (b.Cells.Count > 0) SelectCell(b, b.Cells[0]);
-            Status("已放置「" + t.Name + "」");
+            Status(Loc.F("已放置「{0}」", t.Name));
         }
 
         private static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -1776,9 +1862,9 @@ namespace WorkstationStudio
         // ---------- 块拖动（按小格吸附） ----------
         internal void BeginBlockDrag(BlockVisual vis, MouseEventArgs e)
         {
-            if (RoomLocked) { Status("房间已锁定，工位块拖不动（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，工位块拖不动（F2 里解锁）")); return; }
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return; // Ctrl 是格子互换
-            if (vis.Block.Locked) { Status("该工位块已固定，右键可以解除"); return; }
+            if (vis.Block.Locked) { Status(Loc.T("该工位块已固定，右键可以解除")); return; }
             _dragBlock = true;
             _dragVisual = vis;
             Point p = e.GetPosition(roomCanvas);
@@ -1805,7 +1891,7 @@ namespace WorkstationStudio
             if (!_dragBlock || _dragVisual != vis) return;
             _dragBlock = false;
             vis.ReleaseMouseCapture();
-            Status("位置: 小格 (" + vis.Block.Col + "," + vis.Block.Row + ")");
+            Status(Loc.F("位置: 小格 ({0},{1})", vis.Block.Col, vis.Block.Row));
         }
 
         // ---------- Ctrl 拖动单元格：两个格子的内容互换 ----------
@@ -1834,7 +1920,7 @@ namespace WorkstationStudio
             RenderBlock(toBlock);
             RefreshModelStats();
             if (_selCell != null && _selBlock != null) SelectCell(_selBlock, _selCell);
-            Status("已互换两个格子：人名/型号/显示器/工号/IP/MAC 都跟着走，网线口号留在原位");
+            Status(Loc.T("已互换两个格子：人名/型号/显示器/工号/IP/MAC 都跟着走，网线口号留在原位"));
         }
 
         // ---------- 选中与属性 ----------
@@ -1878,7 +1964,7 @@ namespace WorkstationStudio
             Point sp;
             try { sp = ToDip(PointToScreen(Mouse.GetPosition(this))); }
             catch { sp = new Point(400, 300); }
-            string title = b.Name + " · 第 " + (b.Cells.IndexOf(c) + 1) + " 格" + (c.IsLeader ? "（领导位）" : "");
+            string title = Loc.F("{0} · 第 {1} 格{2}", b.Name, b.Cells.IndexOf(c) + 1, c.IsLeader ? Loc.T("（领导位）") : "");
             var w = new CellEditorWindow(c, title, sp, delegate
             {
                 CellEdited(b, c);
@@ -1895,47 +1981,47 @@ namespace WorkstationStudio
             if (_selBlock == null) return;
             if (RoomLocked)
             {
-                Status("房间已锁定，不能删除工位块（F2 里解锁）");
+                Status(Loc.T("房间已锁定，不能删除工位块（F2 里解锁）"));
                 return;
             }
             if (_selBlock.Locked)
             {
                 // 固定住的块：Delete 键直接不响应，按钮本身也是灰的
-                Status("「" + _selBlock.Name + "」已固定，不能删除（右键可解除固定）");
+                Status(Loc.F("「{0}」已固定，不能删除（右键可解除固定）", _selBlock.Name));
                 return;
             }
-            if (MessageBox.Show("确定删除「" + _selBlock.Name + "」这个工位块？\n里面的数据会一起删掉。", "删除确认",
+            if (MessageBox.Show(Loc.F("确定删除「{0}」这个工位块？\n里面的数据会一起删掉。", _selBlock.Name), Loc.T("删除确认"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _room.Blocks.Remove(_selBlock);
             ClearSelection();
             RedrawCanvas();
-            Status("已删除工位块");
+            Status(Loc.T("已删除工位块"));
         }
 
         internal void ToggleLock(BlockInstance b)
         {
-            if (RoomLocked) { Status("房间已锁定，固定状态也改不了（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，固定状态也改不了（F2 里解锁）")); return; }
             b.Locked = !b.Locked;
             BlockVisual v;
             if (_visuals.TryGetValue(b.Id, out v)) v.RefreshLockMenu();
             if (ReferenceEquals(b, _selBlock)) SelectCell(b, _selCell);
-            Status(b.Locked ? "已固定：拖不动、删不掉" : "已解除固定");
+            Status(b.Locked ? Loc.T("已固定：拖不动、删不掉") : Loc.T("已解除固定"));
         }
 
         internal void DeleteBlockDirect(BlockInstance b)
         {
-            if (RoomLocked) { Status("房间已锁定，不能删除工位块（F2 里解锁）"); return; }
+            if (RoomLocked) { Status(Loc.T("房间已锁定，不能删除工位块（F2 里解锁）")); return; }
             if (b.Locked)
             {
-                Status("「" + b.Name + "」已固定，不能删除（右键可解除固定）");
+                Status(Loc.F("「{0}」已固定，不能删除（右键可解除固定）", b.Name));
                 return;
             }
-            if (MessageBox.Show("确定删除「" + b.Name + "」？", "删除确认",
+            if (MessageBox.Show(Loc.F("确定删除「{0}」？", b.Name), Loc.T("删除确认"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _room.Blocks.Remove(b);
             if (ReferenceEquals(_selBlock, b)) ClearSelection();
             RedrawCanvas();
-            Status("已删除工位块");
+            Status(Loc.T("已删除工位块"));
         }
 
         // ---------- 弹窗 ----------
@@ -1977,7 +2063,7 @@ namespace WorkstationStudio
         {
             if (_saveArmed) { DisarmSave(); DoSave(); return; }
             popData.IsOpen = false;
-            menuSaveItem.Content = "保存当前存档（覆盖）";
+            menuSaveItem.Content = Loc.T("保存当前存档（覆盖）");
             popSave.IsOpen = !popSave.IsOpen;
         }
 
@@ -1998,15 +2084,15 @@ namespace WorkstationStudio
         private void ArmSave()
         {
             _saveArmed = true;
-            btnSave.Content = "确认覆盖？再按一次";
+            btnSave.Content = Loc.T("确认覆盖？再按一次");
             btnSave.Background = new SolidColorBrush(Color.FromRgb(0x8A, 0x5A, 0x12));
             btnSave.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE0, 0xA8, 0x30));
             btnSave.BorderThickness = new Thickness(2);
             btnSave.Foreground = Brushes.White;
             btnSave.FontWeight = FontWeights.Bold;
-            btnSave.ToolTip = "再按一次就覆盖写入 " + _curSavePath;
-            menuSaveItem.Content = "确认覆盖当前存档";
-            Status("注意：存档会覆盖 " + _curSavePath + "，再按一次才真正保存（6 秒内有效）");
+            btnSave.ToolTip = Loc.F("再按一次就覆盖写入 {0}", _curSavePath);
+            menuSaveItem.Content = Loc.T("确认覆盖当前存档");
+            Status(Loc.F("注意：存档会覆盖 {0}，再按一次才真正保存（6 秒内有效）", _curSavePath));
             _saveArmTimer.Stop();
             _saveArmTimer.Start();
         }
@@ -2015,14 +2101,14 @@ namespace WorkstationStudio
         {
             _saveArmed = false;
             _saveArmTimer.Stop();
-            btnSave.Content = "存档 ▾";
+            btnSave.Content = Loc.T("存档 ▾");
             btnSave.ClearValue(Button.BackgroundProperty);
             btnSave.ClearValue(Button.BorderBrushProperty);
             btnSave.ClearValue(Button.BorderThicknessProperty);
             btnSave.ClearValue(Button.ForegroundProperty);
             btnSave.ClearValue(Button.FontWeightProperty);
-            btnSave.ToolTip = "保存存档（覆盖，需确认）/ 读取存档";
-            menuSaveItem.Content = "保存当前存档（覆盖）";
+            btnSave.ToolTip = Loc.T("保存存档（覆盖，需确认）/ 读取存档");
+            menuSaveItem.Content = Loc.T("保存当前存档（覆盖）");
         }
 
         private void DoSave()
@@ -2041,28 +2127,28 @@ namespace WorkstationStudio
                           && check.Rooms.Any(r => r.Id == _app.ActiveRoomId && r.Name == activeName);
                 if (!ok)
                 {
-                    MessageBox.Show("存档写回核对失败，请重新保存一次。", "存档校验");
+                    MessageBox.Show(Loc.T("存档写回核对失败，请重新保存一次。"), Loc.T("存档校验"));
                     return;
                 }
                 UpdateSavePathText();
-                Status("已保存 " + savedCount + " 个房间，当前「" + activeName + "」· " + _curSavePath);
+                Status(Loc.F("已保存 {0} 个房间，当前「{1}」· {2}", savedCount, activeName, _curSavePath));
             }
-            catch (Exception ex) { MessageBox.Show("保存失败: " + ex.Message, "错误"); }
+            catch (Exception ex) { MessageBox.Show(Loc.F("保存失败: {0}", ex.Message), Loc.T("错误")); }
         }
 
         private void BtnLoad_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog
             {
-                Filter = "工位存档 (*.json)|*.json|所有文件 (*.*)|*.*",
-                Title = "选择工位存档",
+                Filter = Loc.T("工位存档 (*.json)|*.json|所有文件 (*.*)|*.*"),
+                Title = Loc.T("选择工位存档"),
                 InitialDirectory = System.IO.Path.GetDirectoryName(_curSavePath)
             };
             if (dlg.ShowDialog() != true) return;
             try
             {
                 var loaded = Storage.Load(dlg.FileName);
-                if (loaded.Rooms == null || loaded.Rooms.Count == 0) throw new Exception("存档内没有房间");
+                if (loaded.Rooms == null || loaded.Rooms.Count == 0) throw new Exception(Loc.T("存档内没有房间"));
                 if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
                 Storage.Migrate(loaded);
                 _curSavePath = dlg.FileName;
@@ -2076,9 +2162,9 @@ namespace WorkstationStudio
                 RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
                 if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
                 RequestFit();
-                Status("已读取: " + dlg.FileName);
+                Status(Loc.T("已读取: ") + dlg.FileName);
             }
-            catch (Exception ex) { MessageBox.Show("读取失败: " + ex.Message, "错误"); }
+            catch (Exception ex) { MessageBox.Show(Loc.F("读取失败: {0}", ex.Message), Loc.T("错误")); }
         }
 
         private void SyncRoom()
@@ -2126,15 +2212,15 @@ namespace WorkstationStudio
         // 导出当前房间的人员表：列与导入模板完全一致，一人多机就多行，网线口号一起带上
         private void ExportPeopleTable()
         {
-            if (_room == null) { Status("没有可导出的房间"); return; }
+            if (_room == null) { Status(Loc.T("没有可导出的房间")); return; }
 
             int people;
             var rows = BuildPeopleRows(out people);
 
             if (rows.Count == 0)
             {
-                MessageBox.Show("当前房间「" + _room.Name + "」里还没有人名，没什么可导出的。\n\n先把房间里工位的人名填上。",
-                    "没有人员", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Loc.F("当前房间「{0}」里还没有人名，没什么可导出的。\n\n先把房间里工位的人名填上。", _room.Name),
+                    Loc.T("没有人员"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -2144,24 +2230,24 @@ namespace WorkstationStudio
 
             var dlg = new SaveFileDialog
             {
-                Filter = "Excel 表格 (*.xlsx)|*.xlsx",
-                Title = "导出人员表",
-                FileName = "卓格人员表-" + SafeFileNamePart(_room.Name) + "-" + DateTime.Now.ToString("MMdd") + ".xlsx",
+                Filter = Loc.T("Excel 表格 (*.xlsx)|*.xlsx"),
+                Title = Loc.T("导出人员表"),
+                FileName = Loc.T("卓格人员表-") + SafeFileNamePart(_room.Name) + "-" + DateTime.Now.ToString("MMdd") + ".xlsx",
                 InitialDirectory = initDir
             };
             if (dlg.ShowDialog() != true) return;
             try
             {
                 Storage.WritePeople(dlg.FileName, rows);
-                Status("已导出 " + people + " 人 / " + rows.Count + " 行 → " + dlg.FileName);
+                Status(Loc.F("已导出 {0} 人 / {1} 行 → {2}", people, rows.Count, dlg.FileName));
                 var ask = MessageBox.Show(
-                    "已导出「" + _room.Name + "」的人名、工号、内外网、MAC、IP、备注、网线口号、显示器型号，共 "
-                    + people + " 人 / " + rows.Count + " 行。\n\n" + dlg.FileName +
-                    "\n\n列和导入模板一致，改完可以直接「导入表格 → 同步到工位」。\n\n现在打开看看吗？",
-                    "导出完成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                    Loc.F("已导出「{0}」的人名、工号、内外网、MAC、IP、备注、网线口号、显示器型号，共 {1} 人 / {2} 行。\n\n{3}\n\n",
+                        _room.Name, people, rows.Count, dlg.FileName) +
+                    Loc.T("列和导入模板一致，改完可以直接「导入表格 → 同步到工位」。\n\n现在打开看看吗？"),
+                    Loc.T("导出完成"), MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (ask == MessageBoxResult.Yes) System.Diagnostics.Process.Start(dlg.FileName);
             }
-            catch (Exception ex) { MessageBox.Show("导出失败: " + ex.Message, "错误"); }
+            catch (Exception ex) { MessageBox.Show(Loc.F("导出失败: {0}", ex.Message), Loc.T("错误")); }
         }
 
         // 把当前房间里的人（含每人名下的机器）摊成表格行；people 返回人名个数
@@ -2212,13 +2298,13 @@ namespace WorkstationStudio
         // 文件名里不能出现的字符换成下划线
         private static string SafeFileNamePart(string s)
         {
-            if (string.IsNullOrEmpty(s)) return "房间";
+            if (string.IsNullOrEmpty(s)) return Loc.T("房间");
             var sb = new StringBuilder(s.Length);
             char[] bad = System.IO.Path.GetInvalidFileNameChars();
             foreach (char ch in s)
                 sb.Append(Array.IndexOf(bad, ch) >= 0 ? '_' : ch);
             string r = sb.ToString().Trim();
-            return r.Length == 0 ? "房间" : r;
+            return r.Length == 0 ? Loc.T("房间") : r;
         }
 
         private void SaveDataTemplate()
@@ -2228,24 +2314,23 @@ namespace WorkstationStudio
                 initDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
             var dlg = new SaveFileDialog
             {
-                Filter = "Excel 模板 (*.xlsx)|*.xlsx",
-                Title = "保存空白数据模板",
-                FileName = "卓格数据模板.xlsx",
+                Filter = Loc.T("Excel 模板 (*.xlsx)|*.xlsx"),
+                Title = Loc.T("保存空白数据模板"),
+                FileName = Loc.T("卓格数据模板.xlsx"),
                 InitialDirectory = initDir
             };
             if (dlg.ShowDialog() != true) return;
             try
             {
                 Storage.WriteTemplate(dlg.FileName);
-                Status("模板已生成: " + dlg.FileName);
+                Status(Loc.F("模板已生成: {0}", dlg.FileName));
                 var ask = MessageBox.Show(
-                    "空白模板已保存：\n" + dlg.FileName +
-                    "\n\n填好「姓名」以及工号 / 内外网 / MAC / IP / 备注（型号）/ 网线口号 / 显示器型号 后，回到程序：\n" +
-                    "数据 ▾ → 导入表格 →（点同步到工位）\n\n现在打开这个模板吗？",
-                    "模板已生成", MessageBoxButton.YesNo, MessageBoxImage.Information);
+                    Loc.F("空白模板已保存：\n{0}\n\n填好「姓名」以及工号 / 内外网 / MAC / IP / 备注（型号）/ 网线口号 / 显示器型号 后，回到程序：\n数据 ▾ → 导入表格 →（点同步到工位）\n\n现在打开这个模板吗？",
+                        dlg.FileName),
+                    Loc.T("模板已生成"), MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (ask == MessageBoxResult.Yes) System.Diagnostics.Process.Start(dlg.FileName);
             }
-            catch (Exception ex) { MessageBox.Show("模板生成失败: " + ex.Message, "错误"); }
+            catch (Exception ex) { MessageBox.Show(Loc.F("模板生成失败: {0}", ex.Message), Loc.T("错误")); }
         }
 
         private void BtnImport_Click(object sender, RoutedEventArgs e)
@@ -2253,7 +2338,7 @@ namespace WorkstationStudio
             var dlg = new OpenFileDialog
             {
                 Filter = "Excel (*.xlsx)|*.xlsx",
-                Title = "选择人员/机器表格",
+                Title = Loc.T("选择人员/机器表格"),
                 InitialDirectory = System.IO.Path.GetDirectoryName(_curSavePath)
             };
             if (dlg.ShowDialog() != true) return;
@@ -2264,15 +2349,16 @@ namespace WorkstationStudio
                 foreach (var kv in _machines) rows += kv.Value.Count;
                 if (rows == 0)
                 {
-                    Status("表格里没读到数据");
-                    MessageBox.Show("没读到数据。\n\n请确认：\n1) 第一行是表头，其中一列叫「姓名」\n2) 姓名下面确实填了内容\n\n可以先用「数据 ▾ → 下载空白模板」照着填。",
-                        "没有数据", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Status(Loc.T("表格里没读到数据"));
+                    MessageBox.Show(Loc.T("没读到数据。\n\n请确认：\n1) 第一行是表头，其中一列叫「姓名」\n2) 姓名下面确实填了内容\n\n可以先用「数据 ▾ → 下载空白模板」照着填。"),
+                        Loc.T("没有数据"), MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
-                Status("已读取 " + rows + " 条机器记录（" + _machines.Count + " 人），点「同步到工位」填入房间");
-                MessageBox.Show("读取到 " + _machines.Count + " 人、共 " + rows + " 条机器记录。\n再点「同步到工位」，会按人名自动填入型号 / IP / MAC / 工号 / 网线口号 / 显示器。", "导入成功");
+                Status(Loc.F("已读取 {0} 条机器记录（{1} 人），点「同步到工位」填入房间", rows, _machines.Count));
+                MessageBox.Show(Loc.F("读取到 {0} 人、共 {1} 条机器记录。\n再点「同步到工位」，会按人名自动填入型号 / IP / MAC / 工号 / 网线口号 / 显示器。",
+                    _machines.Count, rows), Loc.T("导入成功"));
             }
-            catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); }
+            catch (Exception ex) { MessageBox.Show(Loc.F("读取表格失败: {0}", ex.Message), Loc.T("错误")); }
         }
 
         private void BtnSync_Click(object sender, RoutedEventArgs e)
@@ -2284,7 +2370,7 @@ namespace WorkstationStudio
                 if (!string.IsNullOrEmpty(envFile) && System.IO.File.Exists(envFile))
                 {
                     try { _machines = Storage.ReadMachines(envFile); }
-                    catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); return; }
+                    catch (Exception ex) { MessageBox.Show(Loc.F("读取表格失败: {0}", ex.Message), Loc.T("错误")); return; }
                 }
                 else
                 {
@@ -2295,7 +2381,7 @@ namespace WorkstationStudio
                     };
                     if (dlg.ShowDialog() != true) return;
                     try { _machines = Storage.ReadMachines(dlg.FileName); }
-                    catch (Exception ex) { MessageBox.Show("读取表格失败: " + ex.Message, "错误"); return; }
+                    catch (Exception ex) { MessageBox.Show(Loc.F("读取表格失败: {0}", ex.Message), Loc.T("错误")); return; }
                 }
             }
 
@@ -2323,14 +2409,14 @@ namespace WorkstationStudio
                         // 机器分三级：0 固定机正常显示；1 笔记本；2 新档案机/华为PAD/VTM机/电视。
                         // 级别越大越往后排，且级别 1、2 不往格子外面的型号文字里写。
                         // 判断同时看备注和型号，避免备注列识别错位时漏判。
-                        string[] lowKeys = { "档案机", "华为pad", "vtm", "电视" };
+                        string[] lowKeys = { Loc.T("档案机"), Loc.T("华为pad"), "vtm", Loc.T("电视") };
                         Func<MachineInfo, int> rankOf = m =>
                         {
                             if (m == null) return 0;
                             string s = (m.Note ?? "") + " " + (m.Model ?? "");
                             foreach (var k in lowKeys)
                                 if (s.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return 2;
-                            if (s.IndexOf("笔记本", StringComparison.Ordinal) >= 0) return 1;
+                            if (s.IndexOf(Loc.T("笔记本"), StringComparison.Ordinal) >= 0) return 1;
                             return 0;
                         };
                         // OrderBy 是稳定排序，同级之间保持表格原顺序
@@ -2381,20 +2467,21 @@ namespace WorkstationStudio
 
             RedrawCanvas();
             if (_selBlock != null && _selCell != null) SelectCell(_selBlock, _selCell);
-            string lockTip = skippedLocked > 0 ? "（跳过 " + skippedLocked + " 个已锁房间）" : "";
-            Status("同步完成: 匹配 " + matched + " 个工位（模糊 " + fuzzyMatched + " 个），填入型号 " + filled
-                + "，网线口号 " + portsFilled + "，显示器 " + monitorsFilled + lockTip);
+            string lockTip = skippedLocked > 0 ? Loc.F("（跳过 {0} 个已锁房间）", skippedLocked) : "";
+            Status(Loc.F("同步完成: 匹配 {0} 个工位（模糊 {1} 个），填入型号 {2}，网线口号 {3}，显示器 {4}{5}",
+                matched, fuzzyMatched, filled, portsFilled, monitorsFilled, lockTip));
 
             string tip = "";
             if (unmatched.Count > 0)
             {
                 int show = Math.Min(10, unmatched.Count);
-                tip = "\n\n没对上的名字（" + unmatched.Count + " 个）:\n" + string.Join("、", unmatched.GetRange(0, show).ToArray());
+                tip = Loc.F("\n\n没对上的名字（{0} 个）:\n{1}", unmatched.Count,
+                            string.Join(Loc.T("、"), unmatched.GetRange(0, show).ToArray()));
                 if (unmatched.Count > show) tip += " …";
             }
-            MessageBox.Show("同步完成\n匹配工位: " + matched + "（其中模糊 " + fuzzyMatched + "）\n填入型号: " + filled
-                + "\n填入网线口号: " + portsFilled + "\n填入显示器: " + monitorsFilled + lockTip + tip,
-                "同步结果");
+            MessageBox.Show(Loc.F("同步完成\n匹配工位: {0}（其中模糊 {1}）\n填入型号: {2}\n填入网线口号: {3}\n填入显示器: {4}{5}{6}",
+                matched, fuzzyMatched, filled, portsFilled, monitorsFilled, lockTip, tip),
+                Loc.T("同步结果"));
         }
 
         // 顶部工具栏 / 底部机器统计条：不出横向滚动条，鼠标滚轮在条上滚就是左右移动

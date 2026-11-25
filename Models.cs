@@ -7,11 +7,12 @@ namespace WorkstationStudio
     // 版本号唯一出处：改这里即可，窗口标题与 exe 属性同步（AssemblyInfo.cs 里的版本号也要一起改）
     internal static class AppInfo
     {
-        public const string Name = "卓格";
+        // 品牌名跟着界面语言走：中文叫「卓格」，其他语言直接用 Zogrid
+        public static string Name { get { return Loc.T("卓格"); } }
         public const string EnName = "Zogrid";
-        public const string Version = "1.2";
-        public const string FullName = Name + " " + Version;
-        public const string Tagline = "工位 · 机房 · 座位布局管理";
+        public const string Version = "1.3";
+        public static string FullName { get { return Name + " " + Version; } }
+        public static string Tagline { get { return Loc.T("工位 · 机房 · 座位布局管理"); } }
         public const string Author = "Michael";
         public const string CopyrightYear = "2026";
     }
@@ -136,7 +137,7 @@ namespace WorkstationStudio
         public BlockTemplate()
         {
             Id = Guid.NewGuid().ToString("N");
-            Label = ""; Name = "工位块"; Rows = 2; Cols = 2; Color = "#6E93B8";
+            Label = ""; Name = Loc.T("工位块"); Rows = 2; Cols = 2; Color = "#6E93B8";
             HasLeader = false; LeaderVertical = true; LeaderPos = 0; LeaderCols = 2;
         }
 
@@ -272,7 +273,7 @@ namespace WorkstationStudio
         public RoomData()
         {
             Id = Guid.NewGuid().ToString("N");
-            Name = "房间1"; Cols = 16; Rows = 12;
+            Name = Loc.T("房间") + "1"; Cols = 16; Rows = 12;
             FloorColor = "#1E232B";
             GridColor = "#2C333F";
             ThemeKey = "graphite";

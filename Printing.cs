@@ -33,7 +33,7 @@ namespace WorkstationStudio
             }
             catch (Exception ex)
             {
-                MessageBox.Show("打不开打印机对话框：" + ex.Message, "打印",
+                MessageBox.Show(Loc.F("打不开打印机对话框：{0}", ex.Message), Loc.T("打印"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -46,18 +46,18 @@ namespace WorkstationStudio
             try { dv = Build(room, pw, ph); }
             catch (Exception ex)
             {
-                MessageBox.Show("生成打印内容失败：" + ex.Message, "打印",
+                MessageBox.Show(Loc.F("生成打印内容失败：{0}", ex.Message), Loc.T("打印"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             try
             {
-                dlg.PrintVisual(dv, "房间布局 " + (room.Name ?? ""));
+                dlg.PrintVisual(dv, Loc.F("房间布局 {0}", room.Name ?? ""));
             }
             catch (Exception ex)
             {
-                MessageBox.Show("打印失败：" + ex.Message, "打印",
+                MessageBox.Show(Loc.F("打印失败：{0}", ex.Message), Loc.T("打印"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -94,18 +94,18 @@ namespace WorkstationStudio
                 if (scale > 1.7) scale = 1.7;
 
                 // ---- 页眉 ----
-                var title = Text(room.Name ?? "未命名房间", 21, true, Ink);
+                var title = Text(room.Name ?? Loc.T("未命名房间"), 21, true, Ink);
                 dc.DrawText(title, new Point(margin, margin - 4));
 
                 string stat = string.Format(CultureInfo.InvariantCulture,
-                    "{0} 列 × {1} 行    工位 {2} 个    已用 {3}    空闲 {4}",
+                    Loc.T("{0} 列 × {1} 行    工位 {2} 个    已用 {3}    空闲 {4}"),
                     (int)cols, (int)rows, total, used, Math.Max(0, total - used));
                 dc.DrawText(Text(stat, 10.5, false, InkSoft), new Point(margin, margin + 25));
 
                 var stamp = Text(DateTime.Now.ToString("yyyy-MM-dd HH:mm"), 10, false, InkFaint);
                 dc.DrawText(stamp, new Point(pw - margin - stamp.Width, margin - 2));
 
-                var kind = Text("工位布局图", 10.5, false, InkFaint);
+                var kind = Text(Loc.T("工位布局图"), 10.5, false, InkFaint);
                 dc.DrawText(kind, new Point(pw - margin - kind.Width, margin + 17));
 
                 dc.DrawLine(new Pen(Rule, 1.2), new Point(margin, margin + 44),
@@ -156,7 +156,7 @@ namespace WorkstationStudio
                 // 空房间也要说清楚
                 if (total == 0)
                 {
-                    var empty = Text("这块地板上还没有放工位块", 12, false, InkFaint);
+                    var empty = Text(Loc.T("这块地板上还没有放工位块"), 12, false, InkFaint);
                     dc.DrawText(empty, new Point((roomW - empty.Width) / 2, roomH / 2 - empty.Height / 2));
                 }
 
@@ -165,11 +165,11 @@ namespace WorkstationStudio
 
                 // ---- 页脚 ----
                 double fy = ph - margin - 14;
-                var foot = Text("实心圆点 = 该工位有固态硬盘   ·   由「工位管理系统」按房间布局生成", 9, false, InkFaint);
+                var foot = Text(Loc.F("实心圆点 = 该工位有固态硬盘   ·   由 {0} 按房间布局生成", AppInfo.EnName), 9, false, InkFaint);
                 dc.DrawText(foot, new Point(margin, fy));
                 if (scale < 0.999)
                 {
-                    var sc = Text("缩放 " + ((int)Math.Round(scale * 100)) + "%", 9, false, InkFaint);
+                    var sc = Text(Loc.F("缩放 {0}%", (int)Math.Round(scale * 100)), 9, false, InkFaint);
                     dc.DrawText(sc, new Point(pw - margin - sc.Width, fy));
                 }
             }
@@ -186,7 +186,7 @@ namespace WorkstationStudio
 
             // 网口号（顶部）
             string port = (cell.Port ?? "").Trim();
-            if (cell.Dual) port = (port.Length > 0 ? port + " " : "") + "双线";
+            if (cell.Dual) port = (port.Length > 0 ? port + " " : "") + Loc.T("双线");
             if (port.Length > 0)
             {
                 var ft = Fit(port, 8, false, InkSoft, inner);

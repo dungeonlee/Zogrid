@@ -64,10 +64,10 @@ namespace WorkstationStudio
             var cm = new ContextMenu();
             cm.Background = new SolidColorBrush(Color.FromRgb(35, 42, 52));
             cm.BorderBrush = new SolidColorBrush(Color.FromRgb(55, 65, 79));
-            var miLock = new MenuItem { Header = Block.Locked ? "解除固定" : "固定位置（拖不动）" };
+            var miLock = new MenuItem { Header = Block.Locked ? Loc.T("解除固定") : Loc.T("固定位置（拖不动）") };
             miLock.Foreground = Brushes.White;
             miLock.Click += (s, e) => _owner.ToggleLock(Block);
-            var miDel = new MenuItem { Header = Block.Locked ? "已固定 · 不能删除" : "删除这个工位块" };
+            var miDel = new MenuItem { Header = Block.Locked ? Loc.T("已固定 · 不能删除") : Loc.T("删除这个工位块") };
             if (Block.Locked)
             {
                 miDel.IsEnabled = false;
@@ -160,7 +160,7 @@ namespace WorkstationStudio
                         Text = "◉", FontSize = 9, Margin = new Thickness(3, -1, 0, 0),
                         Foreground = new SolidColorBrush(PortDual),
                         VerticalAlignment = VerticalAlignment.Center,
-                        Cursor = Cursors.Hand, ToolTip = "双网线 · 点开看主机信息"
+                        Cursor = Cursors.Hand, ToolTip = Loc.T("双网线 · 点开看主机信息")
                     };
                     dot.MouseLeftButtonDown += (s, e) =>
                     {
@@ -312,7 +312,7 @@ namespace WorkstationStudio
                 if (!m.IsSolid) continue;   // 手动标了红点，或备注里有“固态”
                 string label = OnlyDigits(m.Model);
                 if (label.Length == 0) label = (m.Model ?? "").Trim();
-                if (label.Length == 0) label = "固态";   // 还没写机型也照亮，提示就写“固态”
+                if (label.Length == 0) label = Loc.T("固态");   // 还没写机型也照亮，提示就写“固态”
                 bool dup = false;
                 foreach (var s in list) if (string.Equals(s, label, StringComparison.OrdinalIgnoreCase)) dup = true;
                 if (!dup) list.Add(label);
@@ -425,7 +425,7 @@ namespace WorkstationStudio
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = (string.IsNullOrEmpty(c.Name) ? "工位" : c.Name) + " · 主机信息",
+                Text = Loc.F("{0} · 主机信息", string.IsNullOrEmpty(c.Name) ? Loc.T("工位") : c.Name),
                 FontSize = 14, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(95, 208, 245)), Margin = new Thickness(0, 0, 0, 8)
             });
@@ -433,7 +433,7 @@ namespace WorkstationStudio
             {
                 sp.Children.Add(new TextBlock
                 {
-                    Text = "暂无主机信息。点「同步数据」从表格导入，或在右侧「主机详细信息」里点『编辑』手填。",
+                    Text = Loc.T("暂无主机信息。点「同步数据」从表格导入，或在右侧「主机详细信息」里点『编辑』手填。"),
                     FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)),
                     TextWrapping = TextWrapping.Wrap, MaxWidth = 280
                 });
@@ -451,15 +451,15 @@ namespace WorkstationStudio
                     for (int i = 0; i < 4; i++) gp.RowDefinitions.Add(new RowDefinition());
                     var head = new TextBlock
                     {
-                        Text = "[" + (string.IsNullOrEmpty(m.NetType) ? "主机" : m.NetType + "网") + "] " +
-                               (string.IsNullOrEmpty(m.Model) ? "型号未识别" : m.Model),
+                        Text = "[" + Loc.NetLabel(m.NetType) + "] " +
+                               (string.IsNullOrEmpty(m.Model) ? Loc.T("型号未识别") : m.Model),
                         FontSize = 12, FontWeight = FontWeights.Bold,
                         Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242))
                     };
                     Grid.SetRow(head, 0); gp.Children.Add(head);
                     AddRow(gp, 1, "IP", m.Ip, Color.FromRgb(230, 235, 242));
                     AddRow(gp, 2, "MAC", m.Mac, Color.FromRgb(230, 235, 242));
-                    AddRow(gp, 3, "备注", m.Note, Color.FromRgb(147, 160, 176));
+                    AddRow(gp, 3, Loc.T("备注"), m.Note, Color.FromRgb(147, 160, 176));
                     card.Child = gp;
                     sp.Children.Add(card);
                 }
@@ -501,12 +501,12 @@ namespace WorkstationStudio
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock
             {
-                Text = "工号标签", FontSize = 11,
+                Text = Loc.T("工号标签"), FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(147, 160, 176)), Margin = new Thickness(0, 0, 0, 5)
             });
             sp.Children.Add(new TextBlock
             {
-                Text = string.IsNullOrEmpty(c.EmployeeId) ? "（未填写）" : c.EmployeeId,
+                Text = string.IsNullOrEmpty(c.EmployeeId) ? Loc.T("（未填写）") : c.EmployeeId,
                 FontSize = 20, FontWeight = FontWeights.Bold,
                 Foreground = new SolidColorBrush(Color.FromRgb(99, 214, 164)), TextWrapping = TextWrapping.Wrap
             });
@@ -601,16 +601,16 @@ namespace WorkstationStudio
             head.Children.Add(close);
             sp.Children.Add(head);
 
-            AddField(sp, "人名", cell.Name, delegate (string v) { _cell.Name = v; }, true);
+            AddField(sp, Loc.T("人名"), cell.Name, delegate (string v) { _cell.Name = v; }, true);
             // 网线口号在墙上，清空时保留，所以不参与清空
-            AddField(sp, "网线口号", cell.Port, delegate (string v) { _cell.Port = v; }, false);
-            AddField(sp, "主机型号", cell.Computer, delegate (string v) { _cell.Computer = v; }, true);
-            AddField(sp, "显示器型号", cell.Monitor, delegate (string v) { _cell.Monitor = v; }, true);
-            AddField(sp, "工号", cell.EmployeeId, delegate (string v) { _cell.EmployeeId = v; }, true);
+            AddField(sp, Loc.T("网线口号"), cell.Port, delegate (string v) { _cell.Port = v; }, false);
+            AddField(sp, Loc.T("主机型号"), cell.Computer, delegate (string v) { _cell.Computer = v; }, true);
+            AddField(sp, Loc.T("显示器型号"), cell.Monitor, delegate (string v) { _cell.Monitor = v; }, true);
+            AddField(sp, Loc.T("工号"), cell.EmployeeId, delegate (string v) { _cell.EmployeeId = v; }, true);
 
             _dualBox = new CheckBox
             {
-                Content = "双网线", IsChecked = cell.Dual, Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)),
+                Content = Loc.T("双网线"), IsChecked = cell.Dual, Foreground = new SolidColorBrush(Color.FromRgb(230, 235, 242)),
                 Margin = new Thickness(0, 4, 0, 0)
             };
             _dualBox.Click += (s, e) => { _cell.Dual = _dualBox.IsChecked == true; Fire(); };
@@ -624,14 +624,14 @@ namespace WorkstationStudio
 
             var done = new Button
             {
-                Content = "完成", Width = 104, Height = 32, Padding = new Thickness(0),
+                Content = Loc.T("完成"), Width = 104, Height = 32, Padding = new Thickness(0),
                 Style = Res("ToolBtn"), Margin = new Thickness(0),
                 Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x6E, 0x8E)),
                 Foreground = new SolidColorBrush(Color.FromRgb(240, 246, 252)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(0x3F, 0xA7, 0xD6)),
                 BorderThickness = new Thickness(1), Cursor = Cursors.Hand,
                 FontSize = 13.5, FontWeight = FontWeights.Bold,
-                ToolTip = "保存并关闭（输入其实已经即时生效）"
+                ToolTip = Loc.T("保存并关闭（输入其实已经即时生效）")
             };
             done.Click += (s, e) => this.Close();
             Grid.SetColumn(done, 2);
@@ -639,14 +639,14 @@ namespace WorkstationStudio
 
             _btnClear = new Button
             {
-                Content = "清空", Width = 64, Height = 26, Padding = new Thickness(0),
+                Content = Loc.T("清空"), Width = 64, Height = 26, Padding = new Thickness(0),
                 Style = Res("ToolBtn"), Margin = new Thickness(0),
                 Background = new SolidColorBrush(Color.FromRgb(46, 34, 34)),
                 Foreground = new SolidColorBrush(Color.FromRgb(224, 140, 140)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(96, 56, 56)),
                 BorderThickness = new Thickness(1), Cursor = Cursors.Hand, FontSize = 11.5,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                ToolTip = "清空这个人/这台机的内容；网线口号留在墙上不动"
+                ToolTip = Loc.T("清空这个人/这台机的内容；网线口号留在墙上不动")
             };
             _btnClear.Click += Clear_Click;
             Grid.SetColumn(_btnClear, 0);
@@ -655,7 +655,7 @@ namespace WorkstationStudio
             sp.Children.Add(btnRow);
             sp.Children.Add(new TextBlock
             {
-                Text = "输入即生效 · 双击任一输入框可全选 · 完成后关闭窗口",
+                Text = Loc.T("输入即生效 · 双击任一输入框可全选 · 完成后关闭窗口"),
                 FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(110, 125, 142)),
                 Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap
             });
@@ -671,7 +671,7 @@ namespace WorkstationStudio
             if (!_confirmClear)
             {
                 _confirmClear = true;
-                _btnClear.Content = "确认清空";
+                _btnClear.Content = Loc.T("确认清空");
                 _btnClear.Background = new SolidColorBrush(Color.FromRgb(0x5C, 0x24, 0x24));
                 _btnClear.Foreground = new SolidColorBrush(Color.FromRgb(255, 176, 176));
                 if (_resetTimer == null)
@@ -698,7 +698,7 @@ namespace WorkstationStudio
         {
             _confirmClear = false;
             if (_btnClear == null) return;
-            _btnClear.Content = "清空";
+            _btnClear.Content = Loc.T("清空");
             _btnClear.Background = new SolidColorBrush(Color.FromRgb(46, 34, 34));
             _btnClear.Foreground = new SolidColorBrush(Color.FromRgb(224, 140, 140));
         }
@@ -756,7 +756,7 @@ namespace WorkstationStudio
                 Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 14)
             };
             sp.Children.Add(_tb);
-            var ok = new Button { Content = "确定", Width = 80, Height = 28, HorizontalAlignment = HorizontalAlignment.Right };
+            var ok = new Button { Content = Loc.T("确定"), Width = 80, Height = 28, HorizontalAlignment = HorizontalAlignment.Right };
             ok.Click += (s, e) => { Result = _tb.Text.Trim(); DialogResult = true; Close(); };
             sp.Children.Add(ok);
             this.Content = sp;

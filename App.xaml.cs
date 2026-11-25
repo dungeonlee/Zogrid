@@ -22,17 +22,21 @@ namespace WorkstationStudio
         }
         protected override void OnStartup(StartupEventArgs e)
         {
-            Log("=== STARTUP ===");
+            // 语言必须在任何界面创建之前定下来
+            try { Loc.Load(); } catch { }
+            Log("=== STARTUP === lang=" + Loc.Lang);
             this.DispatcherUnhandledException += (s, args) =>
             {
                 Log("UNHANDLED: " + args.Exception);
-                MessageBox.Show("程序错误: " + args.Exception.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Loc.F("程序错误: {0}", args.Exception.Message), Loc.T("错误"), MessageBoxButton.OK, MessageBoxImage.Error);
                 args.Handled = true;
             };
             AppDomain.CurrentDomain.UnhandledException += (s, args) =>
                 Log("DOMAIN UNHANDLED: " + (args.ExceptionObject != null ? args.ExceptionObject.ToString() : "?"));
             base.OnStartup(e);
             Log("AFTER BASE STARTUP");
+
+
         }
     }
 }
