@@ -23,8 +23,6 @@ namespace WorkstationStudio
             { "F2 弹出房间属性（房间名单、锁、格子大小、地板/格线色）", "F2 ouvrir les propriétés de la salle (liste, verrou, taille, couleurs sol/grille)" },
             { "F3 显示/隐藏底部的机器统计面板（机型颜色只在这里改）", "F3 afficher/masquer la barre de statistiques (les couleurs de modèles se règlent ici)" },
             { "F4 弹出选中工位的人名、机型、IP/MAC 详情", "F4 afficher nom, modèle et IP/MAC du poste sélectionné" },
-            { "IP地址", "Adresse IP" },
-            { "MAC地址", "Adresse MAC" },
             { "\n\n没对上的名字（{0} 个）:\n{1}", "\n\nNoms non trouvés ({0}) :\n{1}" },
             { "{0} · 主机信息", "{0} · Infos machine" },
             { "{0} · 第 {1} 格{2}", "{0} · Poste {1}{2}" },
@@ -62,7 +60,6 @@ namespace WorkstationStudio
             { "关于", "À propos" },
             { "关于 ", "À propos " },
             { "关闭", "Fermer" },
-            { "内外网", "LAN/WAN" },
             { "内网", "LAN" },
             { "再按一次就覆盖写入 {0}", "Appuyez encore pour écraser {0}" },
             { "再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「{0}」？", "Dernière vérification : les noms, modèles et IP/MAC de cette salle seront définitivement perdus.\n\nSupprimer vraiment « {0} » ?" },
@@ -85,8 +82,6 @@ namespace WorkstationStudio
             { "华为pad", "Tablette Huawei" },
             { "卓格", "Zogrid" },
             { "卓格 · 版本、版权与使用条款", "Zogrid · version, droits et conditions" },
-            { "卓格人员表-", "Zogrid-Personnel-" },
-            { "卓格数据模板.xlsx", "Zogrid-modele-donnees.xlsx" },
             { "单独", "Seul" },
             { "双人工位", "Bloc 2 postes" },
             { "双线", "2 lignes" },
@@ -114,9 +109,7 @@ namespace WorkstationStudio
             { "型号未识别", "Modèle inconnu" },
             { "墨竹夜", "Nuit de bambou" },
             { "备注", "Note" },
-            { "备注（型号/配置）", "Note (modèle/config)" },
             { "外网", "WAN" },
-            { "姓名", "Nom" },
             { "存档 ▾", "Fichier ▾" },
             { "存档: ", "Fichier : " },
             { "存档内没有房间", "Aucune salle dans ce fichier" },
@@ -345,6 +338,12 @@ namespace WorkstationStudio
             { "语言 ▾", "Langue ▾" },
             { "切换界面语言", "Changer la langue de l'interface" },
             { "界面语言：{0}", "Langue de l'interface : {0}" },
+            { "导入程序目录的旧存档…", "Importer l'ancienne sauvegarde du dossier du programme…" },
+            { "导入旧存档", "Importer l'ancienne sauvegarde" },
+            { "程序目录下没有找到旧存档。", "Aucune ancienne sauvegarde à côté du programme." },
+            { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "Un ancien fichier de sauvegarde se trouve à côté du programme :\n{0}\n\nL'importer ?\nLes données actuelles seront remplacées." },
+            { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "Une ancienne sauvegarde est présente. Importez-la manuellement via Fichier ▾ si besoin." },
+            { "已导入旧存档并保存到 {0}", "Ancienne sauvegarde importée et enregistrée dans {0}" }
         };
     }
 }

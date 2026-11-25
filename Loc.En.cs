@@ -23,8 +23,6 @@ namespace WorkstationStudio
             { "F2 弹出房间属性（房间名单、锁、格子大小、地板/格线色）", "F2 open room properties (room list, lock, grid size, floor/grid color)" },
             { "F3 显示/隐藏底部的机器统计面板（机型颜色只在这里改）", "F3 show/hide the machine stats bar (model colors are set only here)" },
             { "F4 弹出选中工位的人名、机型、IP/MAC 详情", "F4 show name, model and IP/MAC of the selected seat" },
-            { "IP地址", "IP address" },
-            { "MAC地址", "MAC address" },
             { "\n\n没对上的名字（{0} 个）:\n{1}", "\n\nUnmatched names ({0}):\n{1}" },
             { "{0} · 主机信息", "{0} · Machine info" },
             { "{0} · 第 {1} 格{2}", "{0} · Seat {1}{2}" },
@@ -62,7 +60,6 @@ namespace WorkstationStudio
             { "关于", "About" },
             { "关于 ", "About " },
             { "关闭", "Close" },
-            { "内外网", "LAN/WAN" },
             { "内网", "LAN" },
             { "再按一次就覆盖写入 {0}", "Press again to overwrite {0}" },
             { "再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「{0}」？", "One more check: names, models, IP/MAC in this room cannot be recovered.\n\nReally delete \"{0}\"?" },
@@ -85,8 +82,6 @@ namespace WorkstationStudio
             { "华为pad", "Huawei pad" },
             { "卓格", "Zogrid" },
             { "卓格 · 版本、版权与使用条款", "Zogrid · version, copyright and license" },
-            { "卓格人员表-", "Zogrid-People-" },
-            { "卓格数据模板.xlsx", "Zogrid-data-template.xlsx" },
             { "单独", "Single" },
             { "双人工位", "2-seat block" },
             { "双线", "2 lines" },
@@ -114,9 +109,7 @@ namespace WorkstationStudio
             { "型号未识别", "Unknown model" },
             { "墨竹夜", "Ink Bamboo Night" },
             { "备注", "Note" },
-            { "备注（型号/配置）", "Note (model/config)" },
             { "外网", "WAN" },
-            { "姓名", "Name" },
             { "存档 ▾", "File ▾" },
             { "存档: ", "File: " },
             { "存档内没有房间", "No rooms in this file" },
@@ -345,6 +338,12 @@ namespace WorkstationStudio
             { "语言 ▾", "Language ▾" },
             { "切换界面语言", "Switch interface language" },
             { "界面语言：{0}", "Interface language: {0}" },
+            { "导入程序目录的旧存档…", "Import the old save next to the program…" },
+            { "导入旧存档", "Import old save" },
+            { "程序目录下没有找到旧存档。", "No old save found next to the program." },
+            { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "An old save file is next to the program:\n{0}\n\nImport it?\nThis replaces the current room data." },
+            { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "An old save is next to the program. Import it manually from File ▾ if needed." },
+            { "已导入旧存档并保存到 {0}", "Old save imported and saved to {0}" }
         };
     }
 }

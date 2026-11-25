@@ -23,8 +23,6 @@ namespace WorkstationStudio
             { "F2 弹出房间属性（房间名单、锁、格子大小、地板/格线色）", "F2 Raumeigenschaften öffnen (Liste, Sperre, Größe, Boden-/Rasterfarbe)" },
             { "F3 显示/隐藏底部的机器统计面板（机型颜色只在这里改）", "F3 Statistikleiste unten ein-/ausblenden (Modellfarben nur hier)" },
             { "F4 弹出选中工位的人名、机型、IP/MAC 详情", "F4 Name, Modell und IP/MAC des gewählten Platzes" },
-            { "IP地址", "IP-Adresse" },
-            { "MAC地址", "MAC-Adresse" },
             { "\n\n没对上的名字（{0} 个）:\n{1}", "\n\nNicht zugeordnete Namen ({0}):\n{1}" },
             { "{0} · 主机信息", "{0} · Geräteinfos" },
             { "{0} · 第 {1} 格{2}", "{0} · Platz {1}{2}" },
@@ -62,7 +60,6 @@ namespace WorkstationStudio
             { "关于", "Info" },
             { "关于 ", "Info " },
             { "关闭", "Schließen" },
-            { "内外网", "LAN/WAN" },
             { "内网", "LAN" },
             { "再按一次就覆盖写入 {0}", "Noch einmal drücken, um {0} zu überschreiben" },
             { "再确认一次：删除后房间里的人名、机型、IP/MAC 全部找不回来。\n\n真的删除「{0}」？", "Letzte Prüfung: Namen, Modelle und IP/MAC dieses Raums sind danach verloren.\n\n\"{0}\" wirklich löschen?" },
@@ -85,8 +82,6 @@ namespace WorkstationStudio
             { "华为pad", "Huawei-Tablet" },
             { "卓格", "Zogrid" },
             { "卓格 · 版本、版权与使用条款", "Zogrid · Version, Rechte und Nutzung" },
-            { "卓格人员表-", "Zogrid-Personal-" },
-            { "卓格数据模板.xlsx", "Zogrid-Datenvorlage.xlsx" },
             { "单独", "Einzeln" },
             { "双人工位", "2er-Block" },
             { "双线", "2 Leitungen" },
@@ -114,9 +109,7 @@ namespace WorkstationStudio
             { "型号未识别", "Modell unbekannt" },
             { "墨竹夜", "Tuschebambus-Nacht" },
             { "备注", "Notiz" },
-            { "备注（型号/配置）", "Notiz (Modell/Ausstattung)" },
             { "外网", "WAN" },
-            { "姓名", "Name" },
             { "存档 ▾", "Datei ▾" },
             { "存档: ", "Datei: " },
             { "存档内没有房间", "Keine Räume in dieser Datei" },
@@ -345,6 +338,12 @@ namespace WorkstationStudio
             { "语言 ▾", "Sprache ▾" },
             { "切换界面语言", "Sprache der Oberfläche wechseln" },
             { "界面语言：{0}", "Sprache der Oberfläche: {0}" },
+            { "导入程序目录的旧存档…", "Alte Sicherung aus dem Programmordner importieren…" },
+            { "导入旧存档", "Alte Sicherung importieren" },
+            { "程序目录下没有找到旧存档。", "Im Programmordner wurde keine alte Sicherung gefunden." },
+            { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "Im Programmordner liegt eine ältere Sicherungsdatei:\n{0}\n\nImportieren?\nDie aktuellen Raumdaten werden ersetzt." },
+            { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "Im Programmordner liegt eine ältere Sicherung. Bei Bedarf über Datei ▾ manuell importieren." },
+            { "已导入旧存档并保存到 {0}", "Alte Sicherung importiert und unter {0} gespeichert" }
         };
     }
 }

@@ -116,18 +116,17 @@ namespace WorkstationStudio
 
         internal WorkCellData SelCell { get { return _selCell; } }
 
-        // 老版本把存档放在 exe 旁边；新版本统一到 文档\Zogrid\zogrid.json。
-        // 目标不存在时把老存档拷一份过来，旧文件保留不动（想回退也不影响）。
-        private static void MigrateLegacySave()
+        // 老版本把存档放在 exe 旁边。这里只负责「判断有没有」，**绝不自动读取**：
+        // 否则别人拿到一个「exe + 存档」的文件夹，一打开就静默读出上一台机器的真人名、IP、MAC。
+        // 需要导入时由用户在 存档 ▾ → 导入程序目录的旧存档 里主动操作。
+        private static bool HasLegacySave()
         {
             try
             {
-                Paths.EnsureDataDir();
-                if (System.IO.File.Exists(Paths.SaveFile)) return;
-                if (System.IO.File.Exists(Paths.LegacySaveFile))
-                    System.IO.File.Copy(Paths.LegacySaveFile, Paths.SaveFile, false);
+                if (System.IO.File.Exists(Paths.SaveFile)) return false;
+                return System.IO.File.Exists(Paths.LegacySaveFile);
             }
-            catch (Exception ex) { App.Log("MIGRATE SAVE FAIL: " + ex.Message); }
+            catch { return false; }
         }
 
         private void InitCore()
@@ -137,8 +136,8 @@ namespace WorkstationStudio
 
             _app = new AppData();
             _machines = new Dictionary<string, List<MachineInfo>>(StringComparer.OrdinalIgnoreCase);
-            // 存档统一放到 文档\Zogrid\zogrid.json；第一次运行把 exe 同目录的老存档搬过来
-            MigrateLegacySave();
+            // 存档统一放到 文档\Zogrid\zogrid.json；旧存档只做提示，绝不自动读取
+            bool legacyPending = HasLegacySave();
             _curSavePath = Paths.SaveFile;
 
             _roomTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -200,6 +199,9 @@ namespace WorkstationStudio
                         if (_roomPanel != null) _roomPanel.PulseNewRoom();
                         RequestFit();
                         Status(Loc.F("没找到已有配置，已新建「{0}」。填好房间名后按「新建房间」，或直接从左侧工位库拖工位进来", _room != null ? _room.Name : Loc.T("房间")));
+                        // 程序目录里有老存档时提醒一句（只是提醒，绝不自动读）
+                        if (legacyPending)
+                            Status(Loc.T("程序目录下有旧存档，需要的话在「存档 ▾」里手动导入"));
                     }), DispatcherPriority.ApplicationIdle);
                 }
             };
@@ -2081,6 +2083,54 @@ namespace WorkstationStudio
             RunAfterMenuClose(delegate { BtnLoad_Click(null, null); });
         }
 
+        private void MenuImportLegacy_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { ImportLegacySave(); });
+        }
+
+        // 手动导入 exe 同目录的旧存档：只有用户在这里点了「是」才会读那个文件
+        private void ImportLegacySave()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(Paths.LegacySaveFile))
+                {
+                    MessageBox.Show(Loc.T("程序目录下没有找到旧存档。"), Loc.T("导入旧存档"),
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                var r = MessageBox.Show(
+                    Loc.F("检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。",
+                        Paths.LegacySaveFile),
+                    Loc.T("导入旧存档"), MessageBoxButton.YesNo,
+                    MessageBoxImage.Question, MessageBoxResult.No);
+                if (r != MessageBoxResult.Yes) return;
+
+                var loaded = Storage.Load(Paths.LegacySaveFile);
+                if (loaded == null || loaded.Rooms == null || loaded.Rooms.Count == 0)
+                    throw new Exception(Loc.T("存档内没有房间"));
+                if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
+                Storage.Migrate(loaded);
+
+                Paths.EnsureDataDir();
+                _curSavePath = Paths.SaveFile;
+                _app = loaded;
+                ClearPendingRoomSettings();
+                _room = _app.Rooms.FirstOrDefault(x => x.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
+                ClearSelection();
+                ClearSearch();
+                RebuildModelColors();
+                ApplyRoomFieldsFromData();
+                RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
+                if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
+                RequestFit();
+                Storage.Save(_curSavePath, _app);
+                Status(Loc.F("已导入旧存档并保存到 {0}", _curSavePath));
+            }
+            catch (Exception ex) { MessageBox.Show(Loc.F("读取失败: {0}", ex.Message), Loc.T("错误")); }
+        }
+
         private void ArmSave()
         {
             _saveArmed = true;
@@ -2232,7 +2282,7 @@ namespace WorkstationStudio
             {
                 Filter = Loc.T("Excel 表格 (*.xlsx)|*.xlsx"),
                 Title = Loc.T("导出人员表"),
-                FileName = Loc.T("卓格人员表-") + SafeFileNamePart(_room.Name) + "-" + DateTime.Now.ToString("MMdd") + ".xlsx",
+                FileName = "Zogrid-People-" + SafeFileNamePart(_room.Name) + "-" + DateTime.Now.ToString("MMdd") + ".xlsx",
                 InitialDirectory = initDir
             };
             if (dlg.ShowDialog() != true) return;
@@ -2316,7 +2366,7 @@ namespace WorkstationStudio
             {
                 Filter = Loc.T("Excel 模板 (*.xlsx)|*.xlsx"),
                 Title = Loc.T("保存空白数据模板"),
-                FileName = Loc.T("卓格数据模板.xlsx"),
+                FileName = "Zogrid-data-template.xlsx",
                 InitialDirectory = initDir
             };
             if (dlg.ShowDialog() != true) return;

@@ -133,6 +133,8 @@
                             Click="MenuSave_Click"/>
                     <Border Height="1" Background="#2A323D" Margin="8,4"/>
                     <Button Content="{l:T Key='读取存档…'}" Style="{StaticResource MenuBtn}" Click="MenuLoad_Click"/>
+                    <Border Height="1" Background="#2A323D" Margin="8,4"/>
+                    <Button Content="{l:T Key='导入程序目录的旧存档…'}" Style="{StaticResource MenuBtn}" Click="MenuImportLegacy_Click"/>
                 </StackPanel>
             </Border>
         </Popup>
