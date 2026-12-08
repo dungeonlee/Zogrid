@@ -343,7 +343,21 @@ namespace WorkstationStudio
             { "程序目录下没有找到旧存档。", "Im Programmordner wurde keine alte Sicherung gefunden." },
             { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "Im Programmordner liegt eine ältere Sicherungsdatei:\n{0}\n\nImportieren?\nDie aktuellen Raumdaten werden ersetzt." },
             { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "Im Programmordner liegt eine ältere Sicherung. Bei Bedarf über Datei ▾ manuell importieren." },
-            { "已导入旧存档并保存到 {0}", "Alte Sicherung importiert und unter {0} gespeichert" }
+            { "已导入旧存档并保存到 {0}", "Alte Sicherung importiert und unter {0} gespeichert" },
+            { "按住拖到别的工位：空位就搬过去，已有机器就加一台", "Auf einen anderen Platz ziehen: leer = verschieben, belegt = zusätzlich hinzufügen" },
+            { "已把「{0}」移到 {1}", "{0} nach {1} verschoben" },
+            { "撤销上一步", "Rückgängig" },
+            { "已撤销上一步，还能再撤 {0} 步", "Rückgängig gemacht, noch {0} Schritte" },
+            { "已撤销上一步，没有更多可撤销的步骤", "Rückgängig gemacht, nichts mehr offen" },
+            { "没有可撤销的操作了", "Nichts rückgängig zu machen" },
+            { "撤销失败: {0}", "Rückgängig fehlgeschlagen: {0}" },
+            { "点一下用浏览器打开项目主页", "Klicken, um die Projektseite im Browser zu öffnen" },
+            { "校验地址重复", "Adressen prüfen" },
+            { "这个地址在房间里重复了，改掉就不闪了", "Diese Adresse kommt im Raum doppelt vor; nach dem Ändern hört das Blinken auf" },
+            { "已开启地址重复校验：发现 {0} 个重复地址，工位在闪绿光", "Adressprüfung an: {0} doppelte Adressen, betroffene Plätze blinken grün" },
+            { "已开启地址重复校验：暂时没有重复地址", "Adressprüfung an: derzeit keine doppelten Adressen" },
+            { "已关闭地址重复校验", "Adressprüfung aus" },
+            { "?机", "?PC" }
         };
     }
 }

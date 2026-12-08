@@ -10,11 +10,12 @@ namespace WorkstationStudio
         // 品牌名跟着界面语言走：中文叫「卓格」，其他语言直接用 Zogrid
         public static string Name { get { return Loc.T("卓格"); } }
         public const string EnName = "Zogrid";
-        public const string Version = "1.3";
+        public const string Version = "1.4";
         public static string FullName { get { return Name + " " + Version; } }
         public static string Tagline { get { return Loc.T("工位 · 机房 · 座位布局管理"); } }
         public const string Author = "Michael";
         public const string CopyrightYear = "2026";
+        public const string RepoUrl = "https://github.com/dungeonlee/Zogrid";
     }
 
     // 一台机器（表格里一个人可能有内网/外网两条记录）

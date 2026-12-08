@@ -343,7 +343,21 @@ namespace WorkstationStudio
             { "程序目录下没有找到旧存档。", "No old save found next to the program." },
             { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "An old save file is next to the program:\n{0}\n\nImport it?\nThis replaces the current room data." },
             { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "An old save is next to the program. Import it manually from File ▾ if needed." },
-            { "已导入旧存档并保存到 {0}", "Old save imported and saved to {0}" }
+            { "已导入旧存档并保存到 {0}", "Old save imported and saved to {0}" },
+            { "按住拖到别的工位：空位就搬过去，已有机器就加一台", "Drag onto another seat: empty takes the machine, occupied gets one more" },
+            { "已把「{0}」移到 {1}", "Moved {0} to {1}" },
+            { "撤销上一步", "Undo" },
+            { "已撤销上一步，还能再撤 {0} 步", "Undid the last action, {0} more undo steps left" },
+            { "已撤销上一步，没有更多可撤销的步骤", "Undid the last action, nothing more to undo" },
+            { "没有可撤销的操作了", "Nothing left to undo" },
+            { "撤销失败: {0}", "Undo failed: {0}" },
+            { "点一下用浏览器打开项目主页", "Click to open the project page in your browser" },
+            { "校验地址重复", "Check duplicate addresses" },
+            { "这个地址在房间里重复了，改掉就不闪了", "This address is duplicated in the room; change it and the blinking stops" },
+            { "已开启地址重复校验：发现 {0} 个重复地址，工位在闪绿光", "Duplicate check on: {0} duplicated addresses, affected seats blink green" },
+            { "已开启地址重复校验：暂时没有重复地址", "Duplicate check on: no duplicates right now" },
+            { "已关闭地址重复校验", "Duplicate check off" },
+            { "?机", "?PC" }
         };
     }
 }

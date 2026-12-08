@@ -84,16 +84,31 @@ namespace WorkstationStudio
             return F("{0}网络", netType);
         }
 
-        // ---------- 语言设置读写：和存档同目录 ----------
+        // ---------- 设置读写：和存档同目录（settings.txt） ----------
+        // 第一行是界面语言；带等号的行走 key=value，方便以后加开关
+        public static bool CheckDupAddr = true;   // 地址重复校验：默认开着
+
         public static void Load()
         {
             Lang = DetectFromSystem();   // 第一次运行按系统语言猜，之后听用户的选择
+            CheckDupAddr = true;
             try
             {
                 string f = Paths.SettingsFile;
                 if (!File.Exists(f)) return;
-                string s = File.ReadAllText(f).Trim();
-                if (s.Length > 0 && s.Length < 20) Lang = s;
+                foreach (var raw in File.ReadAllLines(f))
+                {
+                    string s = (raw ?? "").Trim();
+                    if (s.Length == 0) continue;
+                    int eq = s.IndexOf('=');
+                    if (eq > 0)
+                    {
+                        string k = s.Substring(0, eq).Trim().ToLowerInvariant();
+                        string v = s.Substring(eq + 1).Trim();
+                        if (k == "checkdup") CheckDupAddr = v != "0";
+                    }
+                    else if (s.Length < 20) Lang = s;   // 老格式：整行就是语言代码
+                }
             }
             catch { }
         }
@@ -103,7 +118,10 @@ namespace WorkstationStudio
             try
             {
                 Paths.EnsureDataDir();
-                File.WriteAllText(Paths.SettingsFile, _lang, new System.Text.UTF8Encoding(false));
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine(_lang);
+                sb.AppendLine("checkdup=" + (CheckDupAddr ? "1" : "0"));
+                File.WriteAllText(Paths.SettingsFile, sb.ToString(), new System.Text.UTF8Encoding(false));
             }
             catch { }
         }

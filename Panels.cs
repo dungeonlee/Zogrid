@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 
@@ -715,8 +716,12 @@ namespace WorkstationStudio
             _edit = on;
             if (_edit && _cell != null && (_cell.Machines == null || _cell.Machines.Count == 0))
             {
+                // 一进编辑态先给一张卡，型号栏里有型号就直接挂第一个（跟手动加卡同一套逻辑）
                 _cell.Machines = new List<MachineInfo>();
-                _cell.Machines.Add(new MachineInfo());
+                string m0 = NextModelForNewCard();
+                _cell.Machines.Add(new MachineInfo { Model = m0 });
+                if (!string.IsNullOrEmpty(m0) && !ComputerUtil.ContainsModel(_cell.Computer, m0))
+                    SetComputerSilently(MainWindow.AppendModel(_cell.Computer, m0));
                 Changed();
             }
             _editBtn.Content = _edit ? Loc.T("编辑中") : Loc.T("编辑");
@@ -814,7 +819,10 @@ namespace WorkstationStudio
                 revert.Stop();
                 if (_cell.Machines != null && idx < _cell.Machines.Count)
                 {
+                    // 删掉一张卡，外面的型号栏也要减掉一台同名主机（跟拖走一台机器一个道理）
+                    string md = (_cell.Machines[idx].Model ?? "").Trim();
                     _cell.Machines.RemoveAt(idx);
+                    if (md.Length > 0) SetComputerSilently(MainWindow.RemoveOneModel(_cell.Computer, md));
                     Changed();
                     RebuildMachines();
                 }
@@ -844,8 +852,8 @@ namespace WorkstationStudio
             Grid.SetRow(head, 0);
             g.Children.Add(head);
 
-            g.Children.Add(MachineLine(1, "IP", m.Ip, delegate (string v) { m.Ip = v; }));
-            g.Children.Add(MachineLine(2, "MAC", m.Mac, delegate (string v) { m.Mac = v; }));
+            g.Children.Add(MachineLine(1, "IP", m.Ip, delegate (string v) { m.Ip = v; }, _main.IsDupIp));
+            g.Children.Add(MachineLine(2, "MAC", m.Mac, delegate (string v) { m.Mac = v; }, _main.IsDupMac));
             g.Children.Add(MachineLine(3, Loc.T("备注"), m.Note, delegate (string v) { m.Note = v; }));
 
             // 左下角固态小点：进入「编辑中」就能点（房间锁定只锁布局，不锁内容）
@@ -880,11 +888,53 @@ namespace WorkstationStudio
             Grid.SetRow(foot, 4);
             g.Children.Add(foot);
 
+            // 编辑态下整张卡片可以拖到别的工位：目标空着就搬过去，已有机器就加一台
+            if (_edit)
+            {
+                card.Cursor = Cursors.SizeAll;
+                card.ToolTip = Loc.T("按住拖到别的工位：空位就搬过去，已有机器就加一台");
+                Point downPt = new Point();
+                bool armed = false;
+                card.PreviewMouseLeftButtonDown += (s, e) =>
+                {
+                    // 输入框、按钮上按下是为了编辑，别抢成拖动
+                    armed = !InEditorControl(e.OriginalSource as DependencyObject);
+                    if (armed) downPt = e.GetPosition(card);
+                };
+                card.PreviewMouseMove += (s, e) =>
+                {
+                    if (!armed) return;
+                    if (e.LeftButton != MouseButtonState.Pressed) { armed = false; return; }
+                    var p = e.GetPosition(card);
+                    if (Math.Abs(p.X - downPt.X) < 8 && Math.Abs(p.Y - downPt.Y) < 8) return;
+                    armed = false;
+                    try
+                    {
+                        var payload = new MachineDragPayload { From = _cell, Machine = m };
+                        DragDrop.DoDragDrop(card, new DataObject(typeof(MachineDragPayload), payload),
+                                            DragDropEffects.Move);
+                    }
+                    catch { }
+                };
+                card.PreviewMouseLeftButtonUp += (s, e) => { armed = false; };
+            }
+
             card.Child = g;
             return card;
         }
 
-        private UIElement MachineLine(int row, string label, string val, Action<string> setter)
+        // 拖动时避开输入框和按钮：在这些控件上按下是要编辑，不是搬机器
+        private static bool InEditorControl(DependencyObject d)
+        {
+            while (d != null)
+            {
+                if (d is TextBox || d is Button || d is ToggleButton || d is CheckBox) return true;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        private UIElement MachineLine(int row, string label, string val, Action<string> setter, Func<string, bool> isDup = null)
         {
             var gg = new Grid { Margin = new Thickness(0, 2, 0, 0) };
             gg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -905,16 +955,50 @@ namespace WorkstationStudio
                 CaretBrush = PanelUi.B(PanelUi.Accent)
             };
             UiHelp.SelectAllOnDoubleClick(tb);
+            if (isDup != null) ApplyDupBlink(tb, isDup(val));
             tb.TextChanged += (s, e) =>
             {
                 if (_bind || _rebuild) return;
-                setter(((TextBox)s).Text);
+                string v = ((TextBox)s).Text;
+                setter(v);
                 Changed();
+                // 改完立刻重新判定这一行是否还重复，改对了闪烁马上停
+                if (isDup != null) ApplyDupBlink(tb, isDup(v));
             };
             Grid.SetColumn(tb, 1);
             gg.Children.Add(tb);
             Grid.SetRow(gg, row);
             return gg;
+        }
+
+        // 重复地址的那一行：边框呼吸红光警示，改掉就恢复原样
+        private static readonly Color DupBorderNormal = Color.FromRgb(48, 56, 68);
+
+        private static void ApplyDupBlink(TextBox tb, bool on)
+        {
+            if (tb == null) return;
+            if (on)
+            {
+                var brush = new SolidColorBrush(Color.FromRgb(0x4A, 0x14, 0x14));
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(
+                    Color.FromRgb(0x4A, 0x14, 0x14), Color.FromRgb(0xFF, 0x4B, 0x4B), TimeSpan.FromSeconds(0.9))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
+                tb.BorderBrush = brush;
+                tb.BorderThickness = new Thickness(1.5);
+                tb.ToolTip = Loc.T("这个地址在房间里重复了，改掉就不闪了");
+            }
+            else
+            {
+                var brush = tb.BorderBrush as SolidColorBrush;
+                if (brush != null) brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                tb.BorderBrush = new SolidColorBrush(DupBorderNormal);
+                tb.BorderThickness = new Thickness(1);
+                tb.ClearValue(FrameworkElement.ToolTipProperty);
+            }
         }
 
         private void AddMachine()
@@ -926,10 +1010,75 @@ namespace WorkstationStudio
                 MessageBox.Show(Loc.T("一个工位最多加 6 台机器，够用了吧。"), Loc.T("提示"));
                 return;
             }
-            _cell.Machines.Add(new MachineInfo());
+
+            // 新卡自动挂型号：型号栏里还没被认领的按顺序分给它；都认领完了就补「?机」
+            string model = NextModelForNewCard();
+            _cell.Machines.Add(new MachineInfo { Model = model });
+            if (!string.IsNullOrEmpty(model) && !ComputerUtil.ContainsModel(_cell.Computer, model))
+                SetComputerSilently(MainWindow.AppendModel(_cell.Computer, model));
+
             Changed();
             RebuildMachines();
             _machineScroll.ScrollToEnd();
+        }
+
+        // 改型号栏数据，同时静默同步到输入框（不触发 TextChanged 的二次写入）
+        private void SetComputerSilently(string computer)
+        {
+            _cell.Computer = computer ?? "";
+            if (_computer == null) return;
+            bool old = _bind;
+            _bind = true;
+            try { _computer.Text = _cell.Computer; }
+            finally { _bind = old; }
+        }
+
+        private string NextModelForNewCard()
+        {
+            return PickModelForNewCard(_cell.Computer, _cell.Machines);
+        }
+
+        // 新卡该挂哪个型号：型号栏里逐个认领，重复型号按出现次数配对；
+        // 全被占了（或型号栏本来就空）就生成「?机」「?机1」「?机2」……
+        internal static string PickModelForNewCard(string computer, List<MachineInfo> machines)
+        {
+            var listed = ComputerUtil.Models(computer ?? "");
+
+            var cardCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (machines != null)
+                foreach (var m in machines)
+                {
+                    string md = (m.Model ?? "").Trim();
+                    if (md.Length == 0) continue;
+                    int v; cardCount[md] = cardCount.TryGetValue(md, out v) ? v + 1 : 1;
+                }
+
+            var claimed = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var md in listed)
+            {
+                string k = (md ?? "").Trim();
+                if (k.Length == 0) continue;
+                int have; cardCount.TryGetValue(k, out have);
+                int got; claimed.TryGetValue(k, out got);
+                if (got < have) { claimed[k] = got + 1; continue; }   // 这个位置已被同类卡认领
+                return md;
+            }
+
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (machines != null)
+                foreach (var m in machines)
+                {
+                    string md = (m.Model ?? "").Trim();
+                    if (md.Length > 0) used.Add(md);
+                }
+            string baseName = Loc.T("?机");
+            if (!used.Contains(baseName)) return baseName;
+            for (int i = 1; i < 100; i++)
+            {
+                string candidate = baseName + i.ToString(CultureInfo.InvariantCulture);
+                if (!used.Contains(candidate)) return candidate;
+            }
+            return baseName + "99";
         }
     }
 }

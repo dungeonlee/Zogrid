@@ -241,7 +241,8 @@ namespace WorkstationStudio
             outer.AllowDrop = true;
             outer.DragOver += (s, e) =>
             {
-                if (!e.Data.GetDataPresent(typeof(CellDragPayload))) return;
+                bool machine = e.Data.GetDataPresent(typeof(MachineDragPayload));
+                if (!machine && !e.Data.GetDataPresent(typeof(CellDragPayload))) return;
                 e.Effects = DragDropEffects.Move;
                 border.BorderBrush = new SolidColorBrush(th.SelBorder);
                 border.BorderThickness = new Thickness(2);
@@ -254,6 +255,15 @@ namespace WorkstationStudio
             };
             outer.Drop += (s, e) =>
             {
+                // 从「工位详情」里拖过来的一台机器：搬过去或追加一台
+                var mp = e.Data.GetData(typeof(MachineDragPayload)) as MachineDragPayload;
+                if (mp != null)
+                {
+                    e.Handled = true;
+                    _owner.MoveMachineToCell(mp, Block, cell);
+                    return;
+                }
+
                 var payload = e.Data.GetData(typeof(CellDragPayload)) as CellDragPayload;
                 e.Handled = true;
                 if (payload == null || payload.Cell == null) return;
@@ -573,6 +583,23 @@ namespace WorkstationStudio
             ResizeMode = ResizeMode.NoResize;
             Left = Math.Max(10, screenPos.X); Top = Math.Max(10, screenPos.Y);
             ShowActivated = true;
+
+            // 弹出来之后再按真实大小贴一次边：靠中下的工位双击出来的卡片
+            // 以前只挡了左上角，底部的「完成」会跑到屏幕外面点不到
+            this.Loaded += (s, e) =>
+            {
+                try
+                {
+                    var wa = SystemParameters.WorkArea;
+                    double w = ActualWidth > 1 ? ActualWidth : Width;
+                    double h = ActualHeight > 1 ? ActualHeight : 280;
+                    double nx = Math.Min(Math.Max(wa.Left + 8, Left), Math.Max(wa.Left + 8, wa.Right - w - 8));
+                    double ny = Math.Min(Math.Max(wa.Top + 8, Top), Math.Max(wa.Top + 8, wa.Bottom - h - 8));
+                    Left = nx;
+                    Top = ny;
+                }
+                catch { }
+            };
 
             var wrap = new Border
             {

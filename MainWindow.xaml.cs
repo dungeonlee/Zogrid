@@ -59,6 +59,8 @@ namespace WorkstationStudio
         // 工位块拖动
         private bool _dragBlock;
         private BlockVisual _dragVisual;
+        private string _dragUndoSnapshot;      // 拖动前的快照，真移动了才进撤销栈
+        private int _dragOldCol, _dragOldRow;
         private Point _dragOffset;
 
         // 工位库拖动
@@ -73,7 +75,11 @@ namespace WorkstationStudio
         // 机型颜色：唯一来源是底部机器统计面板
         private Dictionary<string, string> _modelColors =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // 点了「空闲」数字后要高亮的机型（只亮空工位）
+        // ---- 地址重复校验：同一房间内 IP / MAC 撞车 ----
+        // 命中重复的格子闪绿光；详情里重复的那一行输入框也闪，改掉就灭
+        private readonly HashSet<WorkCellData> _dupCells = new HashSet<WorkCellData>();
+        private readonly HashSet<string> _dupIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _dupMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string _idleModel;
         // 点了机器名后要高亮的机型（亮所有含该型号的工位，和搜索一样）
         private string _hlModel;
@@ -153,8 +159,11 @@ namespace WorkstationStudio
             SelectTemplate(_app.Library.Count > 0 ? _app.Library[0] : null);
             _hasExistingConfig = LoadOrNew();
             RebuildModelColors();
+            RebuildDupIndex();
             RedrawCanvas();
             UpdateSavePathText();
+            UpdateUndoMenu();
+            UpdateDupMenu();
             Status(Loc.T("就绪 · F1 工位库 / F2 房间属性 / F3 机器统计 / F4 工位详情 / F5 看全 · 滚轮缩放 · 中键拖动画布 · Ctrl 拖动格子互换"));
 
 
@@ -205,6 +214,9 @@ namespace WorkstationStudio
                     }), DispatcherPriority.ApplicationIdle);
                 }
             };
+            // 主窗口一移动/缩放，已打开的面板跟着贴边，别留在屏幕外
+            this.LocationChanged += (s, e) => { PositionPanel(_roomPanel); PositionPanel(_cellPanel); };
+            this.SizeChanged += (s, e) => { PositionPanel(_roomPanel); PositionPanel(_cellPanel); };
             this.Closed += (s, e) => { if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } } };
         }
 
@@ -271,6 +283,7 @@ namespace WorkstationStudio
         private void NewRoom(bool silent, string name)
         {
             ClearPendingRoomSettings();
+            PushUndo("new-room");
             string nm = (name ?? "").Trim();
             nm = nm.Length == 0 ? NextRoomName() : UniqueRoomName(nm);
             _room = new RoomData { Name = nm, Cols = 16, Rows = 12 };
@@ -454,6 +467,7 @@ namespace WorkstationStudio
                 return false;
             }
             string old = _room.Name;
+            PushUndo("room-rename");
             _room.Name = want;
             RefreshRoomCombo();
             RefreshPanels();
@@ -508,6 +522,7 @@ namespace WorkstationStudio
             }
 
             ClearPendingRoomSettings();
+            PushUndo("delete-room");
             int idx = _app.Rooms.IndexOf(_room);
             _app.Rooms.Remove(_room);
             if (idx < 0) idx = 0;
@@ -548,6 +563,10 @@ namespace WorkstationStudio
             if (_room == null || RoomLocked) return;
             // 关键：只有输入这些数字时所在的房间，才允许套用；换了房间就丢弃
             if (pid == null || pid != _room.Id) return;
+
+            string before = null;
+            try { before = Storage.ToJson(_app); } catch { }
+
             int c, r;
             bool changed = false;
             if (int.TryParse((pc ?? "").Trim(), out c) && c >= 4 && c <= 60 && c != _room.Cols)
@@ -555,6 +574,7 @@ namespace WorkstationStudio
             if (int.TryParse((pr ?? "").Trim(), out r) && r >= 3 && r <= 45 && r != _room.Rows)
             { _room.Rows = r; changed = true; }
             if (!changed) return;
+            if (before != null) PushUndoSnapshot(before, "room-size");
             ClampAllBlocks();
             RedrawCanvas();
             Status(Loc.F("房间大小 {0}×{1}", _room.Cols, _room.Rows));
@@ -580,6 +600,7 @@ namespace WorkstationStudio
         private void RedrawCanvas()
         {
             if (_room == null || roomCanvas == null) return;
+            RebuildDupIndex();   // 先算好重复地址，画格子时才有着色依据
             ThemePreset.Current = ThemePreset.Get(_room.ThemeKey);
             var th = ThemePreset.Current;
             double w = _room.Cols * CELL, h = _room.Rows * CELL;
@@ -842,6 +863,15 @@ namespace WorkstationStudio
         {
             base.OnPreviewKeyDown(e);
             if (e.OriginalSource is TextBox || e.OriginalSource is ComboBox) return;
+
+            // Ctrl+Z 撤销上一步；输入框里的 Ctrl+Z 留给文本框自己撤销文字
+            if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                UndoLast();
+                e.Handled = true;
+                return;
+            }
+
             bool handled = IsFunctionKey(e.Key);
             HandleFunctionKey(e.Key);
             if (handled) e.Handled = true;
@@ -935,11 +965,12 @@ namespace WorkstationStudio
                 _roomPanel = new RoomPanelWindow(this);
                 _roomPanel.Owner = this;
                 _roomPanel.Closed += (s, e) => { _roomPanel = null; SyncPanelButtons(); };
-                _roomPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 380);
-                _roomPanel.Top = Math.Max(20, this.Top + 100);
+                // 尺寸变了（房间多、按钮换行）也要重新贴边，否则会顶出屏幕
+                _roomPanel.SizeChanged += (s, e) => PositionPanel(_roomPanel);
             }
             _roomPanel.Refresh();
             _roomPanel.Show();
+            PositionPanel(_roomPanel);
             _roomPanel.Activate();
             SyncPanelButtons();
         }
@@ -965,13 +996,53 @@ namespace WorkstationStudio
                 _cellPanel = new CellPanelWindow(this);
                 _cellPanel.Owner = this;
                 _cellPanel.Closed += (s, e) => { _cellPanel = null; SyncPanelButtons(); };
-                _cellPanel.Left = Math.Max(20, this.Left + this.ActualWidth - 400);
-                _cellPanel.Top = Math.Max(20, this.Top + 100);
+                _cellPanel.SizeChanged += (s, e) => PositionPanel(_cellPanel);
             }
             _cellPanel.Bind(_selBlock, _selCell, RoomLocked);
             _cellPanel.Show();
+            PositionPanel(_cellPanel);
             _cellPanel.Activate();
             SyncPanelButtons();
+        }
+
+        // 面板贴在主窗口右侧，但必须落在屏幕内：以前只按窗口右边缘算、还写死宽度，
+        // 窗口挪过、改过分辨率、或者面板变宽变高，就会跑到屏幕外被裁掉半截。
+        private void PositionPanel(Window panel)
+        {
+            if (panel == null || !panel.IsVisible) return;
+
+            double pw = panel.ActualWidth > 1 ? panel.ActualWidth : (panel.Width > 1 ? panel.Width : 340);
+            double ph = panel.ActualHeight > 1 ? panel.ActualHeight : (panel.Height > 1 ? panel.Height : 480);
+
+            // 主屏用工作区（避开任务栏）；在副屏上就用整个虚拟桌面当边界
+            var wa = SystemParameters.WorkArea;
+            double cx = this.Left + this.ActualWidth / 2;
+            double cy = this.Top + this.ActualHeight / 2;
+            bool onPrimary = cx >= wa.Left && cx <= wa.Right && cy >= wa.Top && cy <= wa.Bottom;
+
+            double minL, minT, maxR, maxB;
+            if (onPrimary)
+            {
+                minL = wa.Left; minT = wa.Top; maxR = wa.Right; maxB = wa.Bottom;
+            }
+            else
+            {
+                minL = SystemParameters.VirtualScreenLeft;
+                minT = SystemParameters.VirtualScreenTop;
+                maxR = minL + SystemParameters.VirtualScreenWidth;
+                maxB = minT + SystemParameters.VirtualScreenHeight - 40;
+            }
+
+            double left = this.Left + this.ActualWidth - pw - 10;
+            double top = this.Top + 84;
+
+            if (left + pw > maxR - 8) left = maxR - pw - 8;
+            if (left < minL + 8) left = minL + 8;
+            if (top + ph > maxB - 8) top = maxB - ph - 8;
+            if (top < minT + 8) top = minT + 8;
+
+            panel.Left = left;
+            panel.Top = top;
         }
 
         // ================= 机型颜色（只在机器统计面板里设定） =================
@@ -1200,7 +1271,130 @@ namespace WorkstationStudio
             if (!string.IsNullOrEmpty(_idleModel) && string.IsNullOrEmpty((cell.Name ?? "").Trim())
                 && ComputerUtil.HasModel(cell.Computer, _idleModel))
                 return Color.FromRgb(0xFF, 0x14, 0x93);
+            // 同一房间内 IP 或 MAC 撞车：红闪警示（优先级最低，主动搜索/机型高亮先占）
+            if (_dupCells.Contains(cell)) return Color.FromRgb(0xE7, 0x3A, 0x3A);
             return null;
+        }
+
+        // ---- 只校验「真地址」：IP 栏里掺文字的、MAC 栏里不是标准写法的，一律不参与重复比较 ----
+        // 标准 MAC：00-1A-2B-3C-4D-5E 或 00:1A:2B:3C:4D:5E；另外 IPv6 地址也算标准地址
+        private static readonly System.Text.RegularExpressions.Regex IpV4Re =
+            new System.Text.RegularExpressions.Regex(
+                @"^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly System.Text.RegularExpressions.Regex MacRe =
+            new System.Text.RegularExpressions.Regex(
+                @"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        // IPv6：只允许十六进制、冒号和点（内嵌 IPv4），至少 3 段且每段不超过 4 位
+        private static bool LooksLikeIpV6(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.IndexOf(':') < 0) return false;
+            foreach (char ch in s)
+                if (!(Uri.IsHexDigit(ch) || ch == ':' || ch == '.')) return false;
+            var parts = s.Split(':');
+            if (parts.Length < 3) return false;
+            foreach (var p in parts)
+                if (p.Length > 4) return false;
+            return true;
+        }
+
+        internal static bool IsCheckableIp(string ip)
+        {
+            string s = (ip ?? "").Trim();
+            if (s.Length == 0) return false;
+            return IpV4Re.IsMatch(s) || LooksLikeIpV6(s);
+        }
+
+        internal static bool IsCheckableMac(string mac)
+        {
+            string s = (mac ?? "").Trim();
+            if (s.Length == 0) return false;
+            return MacRe.IsMatch(s) || LooksLikeIpV6(s);
+        }
+
+        // 重算当前房间里的重复地址：同一 IP / MAC 出现两次及以上就算撞车
+        internal void RebuildDupIndex()
+        {
+            _dupCells.Clear();
+            _dupIps.Clear();
+            _dupMacs.Clear();
+            if (!Loc.CheckDupAddr || _room == null || _room.Blocks == null) return;
+
+            var ipCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var macCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cells == null) continue;
+                foreach (var c in b.Cells)
+                {
+                    if (c.Machines == null) continue;
+                    foreach (var m in c.Machines)
+                    {
+                        string ip = (m.Ip ?? "").Trim();
+                        string mac = (m.Mac ?? "").Trim();
+                        if (IsCheckableIp(ip)) { int v; ipCount[ip] = ipCount.TryGetValue(ip, out v) ? v + 1 : 1; }
+                        if (IsCheckableMac(mac)) { int v; macCount[mac] = macCount.TryGetValue(mac, out v) ? v + 1 : 1; }
+                    }
+                }
+            }
+
+            foreach (var kv in ipCount) if (kv.Value > 1) _dupIps.Add(kv.Key);
+            foreach (var kv in macCount) if (kv.Value > 1) _dupMacs.Add(kv.Key);
+            if (_dupIps.Count == 0 && _dupMacs.Count == 0) return;
+
+            foreach (var b in _room.Blocks)
+            {
+                if (b.Cells == null) continue;
+                foreach (var c in b.Cells)
+                {
+                    if (c.Machines == null) continue;
+                    foreach (var m in c.Machines)
+                    {
+                        string ip = (m.Ip ?? "").Trim();
+                        string mac = (m.Mac ?? "").Trim();
+                        if ((IsCheckableIp(ip) && _dupIps.Contains(ip)) || (IsCheckableMac(mac) && _dupMacs.Contains(mac)))
+                        { _dupCells.Add(c); break; }
+                    }
+                }
+            }
+        }
+
+        internal bool IsDupIp(string ip)
+        {
+            return Loc.CheckDupAddr && IsCheckableIp(ip) && _dupIps.Contains((ip ?? "").Trim());
+        }
+
+        internal bool IsDupMac(string mac)
+        {
+            return Loc.CheckDupAddr && IsCheckableMac(mac) && _dupMacs.Contains((mac ?? "").Trim());
+        }
+
+        // 数据菜单里的开关
+        internal void SetCheckDupAddr(bool on)
+        {
+            Loc.CheckDupAddr = on;
+            try { Loc.Save(); } catch { }
+            UpdateDupMenu();
+            RebuildDupIndex();
+            RedrawCanvas();
+            RefreshPanels();
+            Status(on
+                ? (CountDupAddresses() > 0
+                    ? Loc.F("已开启地址重复校验：发现 {0} 个重复地址，工位在闪绿光", CountDupAddresses())
+                    : Loc.T("已开启地址重复校验：暂时没有重复地址"))
+                : Loc.T("已关闭地址重复校验"));
+        }
+
+        internal int CountDupAddresses() { return _dupIps.Count + _dupMacs.Count; }
+
+        internal void UpdateDupMenu()
+        {
+            if (menuDupCheck != null)
+                menuDupCheck.Content = (Loc.CheckDupAddr ? "✓  " : "     ") + Loc.T("校验地址重复");
         }
 
         // ================= 搜索 =================
@@ -1428,14 +1622,18 @@ namespace WorkstationStudio
 
         private void ClearSearch()
         {
-            bool had = _flashSet.Count > 0 || _hits.Count > 0;
+            bool had = _flashSet.Count > 0 || _hits.Count > 0 || _idleModel != null || _hlModel != null;
             if (searchPopup != null) searchPopup.IsOpen = false;
             if (searchResultsHost != null) searchResultsHost.Children.Clear();
             _hits.Clear();
             _hitIdx = -1;
             _hitQuery = "";
             _flashSet.Clear();
-            if (had) { RedrawCanvas(); Status(Loc.T("已清空搜索，取消闪耀")); }
+            // 「清空」是全清：搜索闪耀、机型高亮、空闲高亮一起灭，
+            // 统计栏里那张卡片的粉边框也要跟着恢复
+            _idleModel = null;
+            _hlModel = null;
+            if (had) { RefreshModelStats(); RedrawCanvas(); Status(Loc.T("已清空搜索，取消闪耀")); }
         }
 
         private void CenterOnCell(BlockInstance b, WorkCellData c)
@@ -1848,6 +2046,7 @@ namespace WorkstationStudio
                 HasLeader = t.HasLeader, LeaderVertical = t.LeaderVertical, LeaderPos = t.LeaderPos
             };
             b.RebuildCells();
+            PushUndo("add-block");
             _room.Blocks.Add(b);
             RedrawCanvas();
             if (b.Cells.Count > 0) SelectCell(b, b.Cells[0]);
@@ -1867,6 +2066,11 @@ namespace WorkstationStudio
             if (RoomLocked) { Status(Loc.T("房间已锁定，工位块拖不动（F2 里解锁）")); return; }
             if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control) return; // Ctrl 是格子互换
             if (vis.Block.Locked) { Status(Loc.T("该工位块已固定，右键可以解除")); return; }
+            // 先记下"拖之前"的快照：真移动了才压进撤销栈，点一下没拖不占步数
+            _dragUndoSnapshot = null;
+            _dragOldCol = vis.Block.Col;
+            _dragOldRow = vis.Block.Row;
+            try { _dragUndoSnapshot = Storage.ToJson(_app); } catch { }
             _dragBlock = true;
             _dragVisual = vis;
             Point p = e.GetPosition(roomCanvas);
@@ -1893,6 +2097,12 @@ namespace WorkstationStudio
             if (!_dragBlock || _dragVisual != vis) return;
             _dragBlock = false;
             vis.ReleaseMouseCapture();
+
+            bool moved = vis.Block.Col != _dragOldCol || vis.Block.Row != _dragOldRow;
+            if (moved && !string.IsNullOrEmpty(_dragUndoSnapshot))
+                PushUndoSnapshot(_dragUndoSnapshot, "move-block");
+            _dragUndoSnapshot = null;
+
             Status(Loc.F("位置: 小格 ({0},{1})", vis.Block.Col, vis.Block.Row));
         }
 
@@ -1917,6 +2127,7 @@ namespace WorkstationStudio
         internal void SwapCellData(BlockInstance fromBlock, WorkCellData from, BlockInstance toBlock, WorkCellData to)
         {
             if (from == null || to == null || ReferenceEquals(from, to)) return;
+            PushUndo("swap");
             from.SwapWith(to);
             RenderBlock(fromBlock);
             RenderBlock(toBlock);
@@ -1925,12 +2136,79 @@ namespace WorkstationStudio
             Status(Loc.T("已互换两个格子：人名/型号/显示器/工号/IP/MAC 都跟着走，网线口号留在原位"));
         }
 
+        // 把一台机器从 A 格拖到 B 格：B 空着就搬过去，B 已有机器就追加一台，A 那边减掉这一台。
+        // 型号栏（Computer）要跟着改，否则格子上看不出变化。
+        internal void MoveMachineToCell(MachineDragPayload payload, BlockInstance toBlock, WorkCellData to)
+        {
+            if (payload == null || payload.Machine == null || payload.From == null || to == null) return;
+            var from = payload.From;
+            var m = payload.Machine;
+            if (ReferenceEquals(from, to)) return;
+            if (from.Machines == null || !from.Machines.Contains(m)) return;
+
+            if (to.Machines == null) to.Machines = new List<MachineInfo>();
+            if (to.Machines.Count >= 6)
+            {
+                Status(Loc.T("一个工位最多加 6 台机器，够用了吧。"));
+                return;
+            }
+
+            string model = (m.Model ?? "").Trim();
+
+            PushUndo("move-machine");
+            from.Machines.Remove(m);
+            to.Machines.Add(m);
+
+            from.Computer = RemoveOneModel(from.Computer, model);
+            to.Computer = AppendModel(to.Computer, model);
+
+            var fromBlock = _room != null
+                ? _room.Blocks.FirstOrDefault(x => x.Cells != null && x.Cells.Contains(from))
+                : null;
+            if (fromBlock != null) RenderBlock(fromBlock);
+            RenderBlock(toBlock);
+            RefreshModelStats();
+
+            if (_cellPanel != null)
+            {
+                if (ReferenceEquals(_selCell, from)) _cellPanel.Bind(fromBlock, from, RoomLocked);
+                else if (ReferenceEquals(_selCell, to)) _cellPanel.Bind(toBlock, to, RoomLocked);
+            }
+
+            string where = (toBlock != null && toBlock.Cells != null)
+                ? Loc.F("{0} · 第 {1} 格", toBlock.Name, toBlock.Cells.IndexOf(to) + 1)
+                : "";
+            Status(Loc.F("已把「{0}」移到 {1}",
+                string.IsNullOrEmpty(model) ? Loc.T("主机") : model, where));
+        }
+
+        // 型号栏分隔符跟 ComputerUtil.Parse 保持一致（空格 / + / / ），括号里算备注不拆
+        private static readonly char[] ModelSeps = { ' ', '\t', '+', '/', '　' };
+
+        internal static string RemoveOneModel(string computer, string model)
+        {
+            if (string.IsNullOrEmpty(computer) || string.IsNullOrEmpty(model)) return computer ?? "";
+            var parts = computer.Split(ModelSeps, StringSplitOptions.RemoveEmptyEntries).ToList();
+            int i = parts.FindIndex(x => string.Equals(x.Trim(), model, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) i = parts.FindIndex(x => x.IndexOf(model, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (i >= 0) parts.RemoveAt(i);
+            return string.Join(" ", parts);
+        }
+
+        internal static string AppendModel(string computer, string model)
+        {
+            if (string.IsNullOrEmpty(model)) return computer ?? "";
+            string cur = (computer ?? "").Trim();
+            return cur.Length == 0 ? model : cur + " " + model;
+        }
+
         // ---------- 选中与属性 ----------
         private void SelectCell(BlockInstance b, WorkCellData c)
         {
             var prevBlock = _selBlock;
             if (b == null || c == null) { ClearSelection(); return; }
             _selBlock = b; _selCell = c;
+            BeginCellEdit(c);
 
             if (_cellPanel != null) _cellPanel.Bind(b, c, RoomLocked);
 
@@ -1944,14 +2222,42 @@ namespace WorkstationStudio
         {
             var prev = _selBlock;
             _selBlock = null; _selCell = null;
+            BeginCellEdit(null);
             if (_cellPanel != null) _cellPanel.Bind(null, null, RoomLocked);
             if (prev != null) RenderBlock(prev);
         }
 
         // 浮层里的编辑动作统一从这里回流：重画该块 + 刷新统计 + 刷新标题
+        // 打字这类改动是「事后回调」，改完才能拿到数据。
+        // 所以在选中/打开这一格时先存一份基线：第一次改动压栈的就是这个基线，撤销正好回到编辑前。
+        private string _editBaseSnapshot;
+        private WorkCellData _editBaseCell;
+
+        private void BeginCellEdit(WorkCellData c)
+        {
+            if (c == null) { _editBaseSnapshot = null; _editBaseCell = null; return; }
+            if (ReferenceEquals(_editBaseCell, c) && _editBaseSnapshot != null) return;
+            try { _editBaseSnapshot = Storage.ToJson(_app); _editBaseCell = c; }
+            catch { _editBaseSnapshot = null; _editBaseCell = null; }
+        }
+
         internal void CellEdited(BlockInstance b, WorkCellData c)
         {
+            // 这一格的第一次改动：把「编辑前」的基线压栈；后续连续输入不再压
+            if (_editBaseSnapshot != null && ReferenceEquals(_editBaseCell, c))
+            {
+                PushUndoSnapshot(_editBaseSnapshot, "cell:" + (c != null ? c.GetHashCode().ToString() : "-"));
+                _editBaseSnapshot = null;
+                _editBaseCell = null;
+            }
             if (b != null) RenderBlock(b);
+
+            // 地址改了就重算重复：只有本房间的重复集合真的变了才整屋重绘，
+            // 不然每敲一个字都要重画上百个格子
+            var beforeDup = new HashSet<WorkCellData>(_dupCells);
+            RebuildDupIndex();
+            if (!beforeDup.SetEquals(_dupCells)) RedrawCanvas();
+
             RefreshModelStats();
             if (_cellPanel != null) _cellPanel.RefreshTitle();
         }
@@ -1994,6 +2300,7 @@ namespace WorkstationStudio
             }
             if (MessageBox.Show(Loc.F("确定删除「{0}」这个工位块？\n里面的数据会一起删掉。", _selBlock.Name), Loc.T("删除确认"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            PushUndo("delete-block");
             _room.Blocks.Remove(_selBlock);
             ClearSelection();
             RedrawCanvas();
@@ -2020,6 +2327,7 @@ namespace WorkstationStudio
             }
             if (MessageBox.Show(Loc.F("确定删除「{0}」？", b.Name), Loc.T("删除确认"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            PushUndo("delete-block");
             _room.Blocks.Remove(b);
             if (ReferenceEquals(_selBlock, b)) ClearSelection();
             RedrawCanvas();
@@ -2110,21 +2418,11 @@ namespace WorkstationStudio
                 var loaded = Storage.Load(Paths.LegacySaveFile);
                 if (loaded == null || loaded.Rooms == null || loaded.Rooms.Count == 0)
                     throw new Exception(Loc.T("存档内没有房间"));
-                if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
-                Storage.Migrate(loaded);
 
                 Paths.EnsureDataDir();
                 _curSavePath = Paths.SaveFile;
-                _app = loaded;
-                ClearPendingRoomSettings();
-                _room = _app.Rooms.FirstOrDefault(x => x.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
-                ClearSelection();
-                ClearSearch();
-                RebuildModelColors();
-                ApplyRoomFieldsFromData();
-                RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
-                if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
-                RequestFit();
+                ApplyLoadedApp(loaded);
+                ClearUndoHistory();
                 Storage.Save(_curSavePath, _app);
                 Status(Loc.F("已导入旧存档并保存到 {0}", _curSavePath));
             }
@@ -2199,22 +2497,120 @@ namespace WorkstationStudio
             {
                 var loaded = Storage.Load(dlg.FileName);
                 if (loaded.Rooms == null || loaded.Rooms.Count == 0) throw new Exception(Loc.T("存档内没有房间"));
-                if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
-                Storage.Migrate(loaded);
                 _curSavePath = dlg.FileName;
-                _app = loaded;
-                ClearPendingRoomSettings();
-                _room = _app.Rooms.FirstOrDefault(r => r.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
-                ClearSelection();
-                ClearSearch();
-                RebuildModelColors();
-                ApplyRoomFieldsFromData();
-                RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
-                if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
-                RequestFit();
+                ApplyLoadedApp(loaded);
+                ClearUndoHistory();   // 换了文件，之前的历史不能跨文件撤销
                 Status(Loc.T("已读取: ") + dlg.FileName);
             }
             catch (Exception ex) { MessageBox.Show(Loc.F("读取失败: {0}", ex.Message), Loc.T("错误")); }
+        }
+
+        // 把读进来的一份存档装到界面上：读取存档、导入旧档、撤销，都走这里
+        private void ApplyLoadedApp(AppData loaded, bool fitView = true)
+        {
+            if (loaded == null) return;
+            if (loaded.Rooms == null || loaded.Rooms.Count == 0) throw new Exception(Loc.T("存档内没有房间"));
+            if (loaded.Library == null) loaded.Library = new List<BlockTemplate>();
+            Storage.Migrate(loaded);
+            _app = loaded;
+            ClearPendingRoomSettings();
+            _room = _app.Rooms.FirstOrDefault(r => r.Id == _app.ActiveRoomId) ?? _app.Rooms[0];
+            ClearSelection();
+            ClearSearch();
+            RebuildModelColors();
+            ApplyRoomFieldsFromData();
+            RefreshRoomCombo(); RefreshLibrary(); RedrawCanvas(); UpdateSavePathText();
+            if (_app.Library.Count > 0) { libList.SelectedIndex = 0; }
+            if (fitView) RequestFit();
+        }
+
+        // ---------- 撤销（最多 5 步） ----------
+        // 不逐个动作写反向逻辑，直接存整份存档快照：撤销 = 把上一份装回去，不会漏掉哪类操作
+        private readonly List<string> _undoStack = new List<string>();
+        private const int UndoMax = 5;
+        private string _undoLastTag = "";
+        private DateTime _undoLastTime = DateTime.MinValue;
+
+        internal void PushUndo(string tag)
+        {
+            if (_app == null || _app.Rooms == null || _app.Rooms.Count == 0) return;
+
+            // 同一格的连续打字合并成一步：否则 5 步撤销全被一个字占满
+            if (!string.IsNullOrEmpty(tag) && tag == _undoLastTag &&
+                (DateTime.Now - _undoLastTime).TotalMilliseconds < 900)
+            {
+                _undoLastTime = DateTime.Now;
+                return;
+            }
+
+            try { PushUndoSnapshot(Storage.ToJson(_app), tag); }
+            catch (Exception ex) { App.Log("PUSH UNDO EX: " + ex); }
+        }
+
+        // 直接压入一份事先取好的快照（拖动块用：拖动前取、真移动了才压）
+        private void PushUndoSnapshot(string json, string tag)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            if (_undoStack.Count > 0 && _undoStack[_undoStack.Count - 1] == json) return; // 没变就不记
+
+            _undoStack.Add(json);
+            if (_undoStack.Count > UndoMax) _undoStack.RemoveAt(0);
+            _undoLastTag = tag ?? "";
+            _undoLastTime = DateTime.Now;
+            UpdateUndoMenu();
+        }
+
+        internal void UndoLast()
+        {
+            if (_undoStack.Count == 0)
+            {
+                Status(Loc.T("没有可撤销的操作了"));
+                return;
+            }
+            try
+            {
+                string json = _undoStack[_undoStack.Count - 1];
+                _undoStack.RemoveAt(_undoStack.Count - 1);
+                var loaded = Storage.FromJson(json);
+                if (loaded == null) return;
+
+                ApplyLoadedApp(loaded, false);   // 撤销不改变当前缩放/滚动位置
+                _undoLastTag = "";
+                UpdateUndoMenu();
+                Status(_undoStack.Count > 0
+                    ? Loc.F("已撤销上一步，还能再撤 {0} 步", _undoStack.Count)
+                    : Loc.T("已撤销上一步，没有更多可撤销的步骤"));
+            }
+            catch (Exception ex)
+            {
+                App.Log("UNDO EX: " + ex);
+                MessageBox.Show(Loc.F("撤销失败: {0}", ex.Message), Loc.T("错误"));
+            }
+        }
+
+        private void UpdateUndoMenu()
+        {
+            if (menuUndoItem != null) menuUndoItem.IsEnabled = _undoStack.Count > 0;
+        }
+
+        // 打开/导入别的存档后清空：撤销不能跨文件，否则会把上一个文件的数据带回来
+        private void ClearUndoHistory()
+        {
+            _undoStack.Clear();
+            _editBaseSnapshot = null;
+            _editBaseCell = null;
+            _undoLastTag = "";
+            UpdateUndoMenu();
+        }
+
+        private void MenuUndo_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { UndoLast(); });
+        }
+
+        private void MenuDupCheck_Click(object sender, RoutedEventArgs e)
+        {
+            RunAfterMenuClose(delegate { SetCheckDupAddr(!Loc.CheckDupAddr); });
         }
 
         private void SyncRoom()
@@ -2435,6 +2831,9 @@ namespace WorkstationStudio
                 }
             }
 
+            string syncBefore = null;
+            try { syncBefore = Storage.ToJson(_app); } catch { }
+
             int matched = 0, filled = 0, fuzzyMatched = 0, portsFilled = 0, monitorsFilled = 0;
             var unmatched = new List<string>();
             int skippedLocked = 0;
@@ -2515,6 +2914,7 @@ namespace WorkstationStudio
                     }
             }
 
+            if (matched > 0 && syncBefore != null) PushUndoSnapshot(syncBefore, "sync");
             RedrawCanvas();
             if (_selBlock != null && _selCell != null) SelectCell(_selBlock, _selCell);
             string lockTip = skippedLocked > 0 ? Loc.F("（跳过 {0} 个已锁房间）", skippedLocked) : "";

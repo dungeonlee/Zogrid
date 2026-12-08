@@ -106,6 +106,25 @@ namespace WorkstationStudio
             };
             body.Children.Add(pill);
 
+            // 项目主页：点了直接用浏览器打开
+            var repo = new TextBlock
+            {
+                Text = AppInfo.RepoUrl,
+                FontSize = 11.5,
+                Foreground = PanelUi.B(Color.FromRgb(0x5F, 0xD0, 0xF5)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Cursor = Cursors.Hand,
+                TextDecorations = TextDecorations.Underline,
+                Margin = new Thickness(0, 0, 0, 10),
+                ToolTip = Loc.T("点一下用浏览器打开项目主页")
+            };
+            repo.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                try { System.Diagnostics.Process.Start(AppInfo.RepoUrl); } catch { }
+            };
+            body.Children.Add(repo);
+
             var close = new Button
             {
                 Content = Loc.T("关闭"), Height = 28, FontSize = 12, Cursor = Cursors.Hand,

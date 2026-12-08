@@ -12,22 +12,40 @@ namespace WorkstationStudio
     public static class Storage
     {
         // ---------- 存档 / 读档 ----------
+        private static readonly DataContractJsonSerializer JsonSer = new DataContractJsonSerializer(typeof(AppData));
+
         public static void Save(string path, AppData data)
         {
-            var ser = new DataContractJsonSerializer(typeof(AppData));
             using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
             {
-                ser.WriteObject(fs, data);
+                JsonSer.WriteObject(fs, data);
             }
         }
 
         public static AppData Load(string path)
         {
-            var ser = new DataContractJsonSerializer(typeof(AppData));
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
             {
-                return (AppData)ser.ReadObject(fs);
+                return (AppData)JsonSer.ReadObject(fs);
             }
+        }
+
+        // 撤销栈用：整份存档转字符串，撤销时再装回去（操作类型不用逐个写反向逻辑）
+        public static string ToJson(AppData data)
+        {
+            if (data == null) return null;
+            using (var ms = new MemoryStream())
+            {
+                JsonSer.WriteObject(ms, data);
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+
+        public static AppData FromJson(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                return (AppData)JsonSer.ReadObject(ms);
         }
 
         // 旧存档升级：v1 的领导位是“固定竖在左列”，位置单位是“大格”

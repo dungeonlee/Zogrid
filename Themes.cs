@@ -685,4 +685,11 @@ namespace WorkstationStudio
         public BlockInstance Block;
         public WorkCellData Cell;
     }
+
+    // ===== 工位详情里把一台机器拖到别的工位（只在编辑态能拖） =====
+    public class MachineDragPayload
+    {
+        public WorkCellData From;
+        public MachineInfo Machine;
+    }
 }

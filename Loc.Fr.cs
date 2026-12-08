@@ -343,7 +343,21 @@ namespace WorkstationStudio
             { "程序目录下没有找到旧存档。", "Aucune ancienne sauvegarde à côté du programme." },
             { "检测到程序目录下有一份旧存档：\n{0}\n\n要把它导入进来吗？\n导入会替换当前的房间数据。", "Un ancien fichier de sauvegarde se trouve à côté du programme :\n{0}\n\nL'importer ?\nLes données actuelles seront remplacées." },
             { "程序目录下有旧存档，需要的话在「存档 ▾」里手动导入", "Une ancienne sauvegarde est présente. Importez-la manuellement via Fichier ▾ si besoin." },
-            { "已导入旧存档并保存到 {0}", "Ancienne sauvegarde importée et enregistrée dans {0}" }
+            { "已导入旧存档并保存到 {0}", "Ancienne sauvegarde importée et enregistrée dans {0}" },
+            { "按住拖到别的工位：空位就搬过去，已有机器就加一台", "Faites glisser vers un autre poste : vide, la machine y est déplacée ; occupé, elle est ajoutée" },
+            { "已把「{0}」移到 {1}", "« {0} » déplacé vers {1}" },
+            { "撤销上一步", "Annuler" },
+            { "已撤销上一步，还能再撤 {0} 步", "Dernière action annulée, {0} annulation(s) restante(s)" },
+            { "已撤销上一步，没有更多可撤销的步骤", "Dernière action annulée, plus rien à annuler" },
+            { "没有可撤销的操作了", "Aucune action à annuler" },
+            { "撤销失败: {0}", "Échec de l'annulation : {0}" },
+            { "点一下用浏览器打开项目主页", "Cliquez pour ouvrir la page du projet dans le navigateur" },
+            { "校验地址重复", "Vérifier les adresses en double" },
+            { "这个地址在房间里重复了，改掉就不闪了", "Cette adresse est en double dans la salle ; corrigez-la et le clignotement s'arrête" },
+            { "已开启地址重复校验：发现 {0} 个重复地址，工位在闪绿光", "Vérification activée : {0} adresse(s) en double, les postes clignotent en vert" },
+            { "已开启地址重复校验：暂时没有重复地址", "Vérification activée : aucune adresse en double pour l'instant" },
+            { "已关闭地址重复校验", "Vérification désactivée" },
+            { "?机", "?PC" }
         };
     }
 }
