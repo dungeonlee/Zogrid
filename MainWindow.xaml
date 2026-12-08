@@ -316,12 +316,8 @@
                     <TextBlock x:Name="statsSummary" Text="" FontSize="10.5" Foreground="{StaticResource TextSub}"
                                VerticalAlignment="Center" Margin="10,2,0,0"/>
                 </StackPanel>
-                <!-- 横向不出滚动条：滚轮在统计条上滚就是左右移动（HScroll_Wheel） -->
-                <ScrollViewer x:Name="statsScroll" HorizontalScrollBarVisibility="Hidden"
-                              VerticalScrollBarVisibility="Disabled"
-                              PreviewMouseWheel="HScroll_Wheel">
-                    <StackPanel x:Name="statsHost" Orientation="Horizontal"/>
-                </ScrollViewer>
+                <!-- 机型多了分排：每排自己横向滚（滚轮在排上滚就是左右移动），排数按需自动加 -->
+                <StackPanel x:Name="statsHost" Orientation="Vertical" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>
 

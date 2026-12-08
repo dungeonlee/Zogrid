@@ -61,6 +61,7 @@ namespace WorkstationStudio
         private BlockVisual _dragVisual;
         private string _dragUndoSnapshot;      // 拖动前的快照，真移动了才进撤销栈
         private int _dragOldCol, _dragOldRow;
+        private DispatcherTimer _statsRelayout; // 窗口宽度变化后重排统计栏（防抖）
         private Point _dragOffset;
 
         // 工位库拖动
@@ -216,7 +217,18 @@ namespace WorkstationStudio
             };
             // 主窗口一移动/缩放，已打开的面板跟着贴边，别留在屏幕外
             this.LocationChanged += (s, e) => { PositionPanel(_roomPanel); PositionPanel(_cellPanel); };
-            this.SizeChanged += (s, e) => { PositionPanel(_roomPanel); PositionPanel(_cellPanel); };
+            this.SizeChanged += (s, e) =>
+            {
+                PositionPanel(_roomPanel); PositionPanel(_cellPanel);
+                // 宽度一变，每排能塞几张机型卡也变：停手 350ms 后重排一次，别跟着拖动狂算
+                if (_statsRelayout == null)
+                {
+                    _statsRelayout = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                    _statsRelayout.Tick += (s2, e2) => { _statsRelayout.Stop(); RefreshModelStats(); };
+                }
+                _statsRelayout.Stop();
+                _statsRelayout.Start();
+            };
             this.Closed += (s, e) => { if (_cellEditor != null) { try { _cellEditor.Close(); } catch { } } };
         }
 
@@ -1127,6 +1139,7 @@ namespace WorkstationStudio
                 return;
             }
 
+
             var models = new List<string>(total.Keys);
             models.Sort(delegate (string a, string b)
             {
@@ -1134,10 +1147,35 @@ namespace WorkstationStudio
                 return d != 0 ? d : string.Compare(a, b, StringComparison.CurrentCulture);
             });
 
-            foreach (var model in models)
+            // 分排规则：每排能放几张按实际宽度算；一排摆满后，最多再多 2 张仍用滚动，
+            // 多出 3 张就加一排。9 张一排时就是 ≤11 单排、12~20 两排、21 起三排。
+            const double CardW = 132;   // 124 宽 + 8 右间距
+            double avail = statsHost.ActualWidth > 120 ? statsHost.ActualWidth : 1200;
+            int perRow = Math.Max(3, (int)Math.Floor(avail / CardW));
+            int rows = Math.Max(1, (int)Math.Ceiling((models.Count - 2) / (double)perRow));
+            int perRowActual = Math.Max(1, (int)Math.Ceiling(models.Count / (double)rows));
+
+            int cursor = 0;
+            for (int r = 0; r < rows && cursor < models.Count; r++)
             {
-                statsHost.Children.Add(MakeModelCard(model, total[model],
-                    idle.ContainsKey(model) ? idle[model] : 0));
+                var rowPanel = new StackPanel { Orientation = Orientation.Horizontal };
+                int take = Math.Min(perRowActual, models.Count - cursor);
+                for (int i = 0; i < take; i++)
+                {
+                    string model = models[cursor++];
+                    rowPanel.Children.Add(MakeModelCard(model, total[model],
+                        idle.ContainsKey(model) ? idle[model] : 0));
+                }
+
+                var scroller = new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Content = rowPanel,
+                    Margin = new Thickness(0, r == 0 ? 0 : 5, 0, 0)
+                };
+                scroller.PreviewMouseWheel += HScroll_Wheel;
+                statsHost.Children.Add(scroller);
             }
         }
 
@@ -1148,7 +1186,7 @@ namespace WorkstationStudio
             var th = ThemePreset.Current;
             var card = new Border
             {
-                Width = 132, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(8, 5, 8, 5),
+                Width = 124, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(7, 5, 7, 5),
                 CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Color.FromRgb(35, 42, 52)),
                 BorderBrush = new SolidColorBrush(
