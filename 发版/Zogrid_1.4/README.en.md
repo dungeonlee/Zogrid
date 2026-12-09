@@ -109,6 +109,29 @@ Details:
 - Empty cells never overwrite data already verified in the room.
 - **Export people table** writes the room back out in the same layout, so you can edit and re-import.
 
+### 9. Drag a machine card straight onto another seat
+
+![Dragging a machine card](截图/drag-card.jpg)
+
+Open the seat details, click **Edit**, hold a machine card and drag it onto another seat in the room:
+
+- Target seat is empty → the whole machine moves there, together with its IP / MAC / network type / note / SSD mark
+- Target seat already has machines → one more is added, and the source seat loses that machine
+- The PC model column stays in sync: the source loses one model, the target gains one
+- Dragging only works in **Editing** mode; in read-only mode cards don't move, and pressing inside a text field edits text
+
+### 10. Duplicate IP / MAC warnings
+
+![Duplicate address warning](截图/dup-ip-mac.jpg)
+
+If two machines in the same room share an IP or a MAC, you see it at once:
+
+- The affected seats blink red
+- Open the seat details and the duplicated IP / MAC field blinks too, with a tooltip on hover
+- Fix either one and both stop blinking at the same time
+- Only real addresses are checked: standard IPv4 / IPv6 and MACs separated by `-` or `:`. Values with stray text like "random ip", or wrong length like `A4-1F-72`, are ignored — no false alarms
+- Turn it off any time via **Check duplicate addresses** in the Data menu
+
 ---
 
 ## Also worth knowing

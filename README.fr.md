@@ -109,6 +109,29 @@ Détails :
 - Une cellule vide n'écrase jamais une donnée déjà vérifiée
 - **Exporter le personnel** produit le même format pour modification puis réimport
 
+### 9. Glisser une carte machine directement sur un autre poste
+
+![Glisser une carte machine](截图/drag-card.jpg)
+
+Dans le détail d'un poste, cliquez sur **Modifier**, maintenez une carte machine et faites-la glisser vers un autre poste de la salle :
+
+- Le poste cible est libre → la machine y est déplacée en entier, avec son IP / MAC / type de réseau / note / marque SSD
+- Le poste cible a déjà des machines → une machine est ajoutée, et le poste d'origine perd celle-ci
+- La colonne des modèles suit : le poste d'origine en perd un, le poste cible en gagne un
+- Le glisser ne fonctionne qu'en mode **Modification** ; en lecture seule les cartes ne bougent pas, et un clic dans un champ texte sert à éditer
+
+### 10. Alerte immédiate en cas d'IP / MAC en double
+
+![Alerte d'adresse en double](截图/dup-ip-mac.jpg)
+
+Si deux machines d'une même salle partagent une IP ou une MAC, vous le voyez tout de suite :
+
+- Les postes concernés clignotent en rouge
+- Ouvrez le détail du poste : le champ IP / MAC en double clignote aussi, avec une infobulle au survol
+- Corrigez l'un ou l'autre et les deux clignotements s'arrêtent en même temps
+- Seules les vraies adresses sont contrôlées : IPv4 / IPv6 standard et MAC séparées par `-` ou `:`. Les valeurs contenant du texte comme « ip au hasard », ou trop courtes comme `A4-1F-72`, sont ignorées — pas de fausse alerte
+- Désactivable à tout moment via **Vérifier les adresses en double** dans le menu Données
+
 ---
 
 ## À savoir aussi

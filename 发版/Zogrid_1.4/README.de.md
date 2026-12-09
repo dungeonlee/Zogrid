@@ -109,6 +109,29 @@ Details:
 - Leere Zellen überschreiben keine bereits geprüften Daten
 - **Personalliste exportieren** erzeugt dasselbe Format für Korrektur und Reimport
 
+### 9. Rechnerkarte direkt auf einen anderen Platz ziehen
+
+![Rechnerkarte ziehen](截图/drag-card.jpg)
+
+In den Platzdetails auf **Bearbeiten** klicken, dann eine Rechnerkarte gedrückt halten und auf einen anderen Platz im Raum ziehen:
+
+- Zielplatz ist frei → der Rechner wandert komplett dorthin, samt IP / MAC / Netztyp / Notiz / SSD-Markierung
+- Zielplatz hat schon Rechner → einer kommt hinzu, der Quellplatz verliert genau diesen
+- Die Modellspalte bleibt synchron: der Quellplatz verliert ein Modell, der Zielplatz bekommt eins
+- Ziehen geht nur im Modus **Bearbeiten**; im Nur-Lesen-Modus bewegt sich nichts, und ein Klick in ein Textfeld dient der Eingabe
+
+### 10. Sofortige Warnung bei doppelter IP / MAC
+
+![Warnung bei doppelter Adresse](截图/dup-ip-mac.jpg)
+
+Haben zwei Rechner im selben Raum dieselbe IP oder dieselbe MAC, sieht man es sofort:
+
+- Die betroffenen Plätze blinken rot
+- In den Platzdetails blinkt auch das doppelte IP-/MAC-Feld, mit Hinweis beim Überfahren
+- Wird eine der beiden Adressen korrigiert, hört beides gleichzeitig auf zu blinken
+- Geprüft werden nur echte Adressen: Standard-IPv4 / IPv6 und MACs mit `-` oder `:` als Trenner. Werte mit Text wie „zufällige ip" oder zu kurz wie `A4-1F-72` werden ignoriert — keine Fehlalarme
+- Jederzeit abschaltbar über **Adressen prüfen** im Menü Daten
+
 ---
 
 ## Außerdem
